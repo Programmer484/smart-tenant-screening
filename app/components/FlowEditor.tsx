@@ -172,14 +172,18 @@ const OUTCOME_CFG: Record<BranchOutcome, OutcomeCfg> = {
 // Used as an absolute overlay over the input when not focused.
 
 function QuestionChipOverlay({ text, variables }: { text: string; variables: PropertyVariable[] }) {
-  const parts: { kind: "text" | "var"; content: string }[] = [];
+  const parts: { kind: "text" | "var"; content: string; mathStr?: string }[] = [];
   let last = 0;
-  const re = /\{\{([a-z][a-z0-9_]*)\}\}/g;
+  const re = /\{\{([a-z][a-z0-9_]*)(?:\s*([+\-*]\s*\d+(?:\.\d+)?))?\}\}/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     if (m.index > last) parts.push({ kind: "text", content: text.slice(last, m.index) });
     const v = variables.find((v) => v.id === m![1]);
-    parts.push({ kind: "var", content: v?.label ?? m[1] });
+    parts.push({ 
+      kind: "var", 
+      content: v?.label ?? m[1],
+      mathStr: m[2] ? ` ${m[2].replace(/\s+/g, "").replace(/([+\-*])/, "$1 ")}` : ""
+    });
     last = m.index + m[0].length;
   }
   if (last < text.length) parts.push({ kind: "text", content: text.slice(last) });
@@ -189,7 +193,7 @@ function QuestionChipOverlay({ text, variables }: { text: string; variables: Pro
       {parts.map((p, i) =>
         p.kind === "var" ? (
           <span key={i} className="inline whitespace-nowrap align-baseline rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-sm font-medium text-violet-700">
-            {p.content}
+            {p.content}{p.mathStr && <span>{p.mathStr}</span>}
           </span>
         ) : (
           <span key={i} className="text-foreground">{p.content}</span>
@@ -225,12 +229,12 @@ function ConditionEditor({
     source?.value_kind === "boolean" ||
     (source?.value_kind === "enum" && (field?.options?.length ?? 0) > 0);
 
-  const EXPR_RE = /^\{\{([a-z][a-z0-9_]*)\}\}(?:\s*([+-])\s*(?:(\d+)|\{\{([a-z][a-z0-9_]*)\}\}))?$/;
+  const EXPR_RE = /^\{\{([a-z][a-z0-9_]*)\}\}(?:\s*([+\-*])\s*(?:(\d+(?:\.\d+)?)|\{\{([a-z][a-z0-9_]*)\}\}))?$/;
   const exprMatch = condition.value.trim().match(EXPR_RE);
   const isExprMode = !isDropdownValue && !!exprMatch;
   const exprKey = exprMatch?.[1] ?? "";
-  const exprOp = (exprMatch?.[2] ?? "+") as "+" | "-";
-  const exprOffsetNum = exprMatch?.[3] !== undefined ? parseInt(exprMatch[3], 10) : null;
+  const exprOp = (exprMatch?.[2] ?? "+") as "+" | "-" | "*";
+  const exprOffsetNum = exprMatch?.[3] !== undefined ? parseFloat(exprMatch[3]) : null;
   const exprOffsetVar = exprMatch?.[4] ?? null;
   const hasOffset = exprMatch?.[2] !== undefined;
   const supportsOffset = source?.value_kind === "date" || source?.value_kind === "number";
@@ -325,7 +329,7 @@ function ConditionEditor({
                     <button
                       type="button"
                       onClick={() => {
-                        const newOp = exprOp === "+" ? "-" : "+";
+                        const newOp = exprOp === "+" ? "-" : (exprOp === "-" && source?.value_kind === "number" ? "*" : "+");
                         onChange({
                           ...condition,
                           value: exprOffsetVar !== null
@@ -334,7 +338,7 @@ function ConditionEditor({
                         });
                       }}
                       className="w-7 rounded border border-foreground/15 bg-white py-1 text-center text-sm font-bold text-foreground/60 hover:bg-foreground/5"
-                      title="Toggle + / −"
+                      title="Toggle operator"
                     >
                       {exprOp}
                     </button>
@@ -358,9 +362,10 @@ function ConditionEditor({
                       <>
                         <input
                           type="number"
+                          step="any"
                           min={0}
                           value={exprOffsetNum ?? 0}
-                          onChange={(e) => onChange({ ...condition, value: `{{${exprKey}}} ${exprOp} ${Math.max(0, parseInt(e.target.value) || 0)}` })}
+                          onChange={(e) => onChange({ ...condition, value: `{{${exprKey}}} ${exprOp} ${Math.max(0, parseFloat(e.target.value) || 0)}` })}
                           className={`w-16 ${smallInputCls}`}
                         />
                         {source?.value_kind === "date" && <span className="text-[11px] text-foreground/40">days</span>}
@@ -419,7 +424,6 @@ export default function FlowEditor({
   aiInstructions,
   onChange,
   onCreateField,
-  onGenerateTargeted,
   externalFocus,
 }: {
   questions: Question[];
@@ -428,7 +432,6 @@ export default function FlowEditor({
   aiInstructions?: { rejectionPrompt?: string };
   onChange: (qs: Question[]) => void;
   onCreateField?: (label: string) => string;
-  onGenerateTargeted?: (prompt: string, question: Question) => Promise<{ updatedQuestion?: Question }>;
   externalFocus?: { id: string; target: { questionId?: string; branchId?: string } } | null;
 }) {
   const [focusedPath, setFocusedPath] = useState<NavPath>([]);
@@ -442,8 +445,6 @@ export default function FlowEditor({
   const questionInputRef = useRef<HTMLTextAreaElement>(null);
   const questionCursorRef = useRef<number>(0);
   const [questionFocused, setQuestionFocused] = useState(false);
-  const [aiEditPrompt, setAiEditPrompt] = useState("");
-  const [isGeneratingTargeted, setIsGeneratingTargeted] = useState(false);
   const [dragSubIdx, setDragSubIdx] = useState<number | null>(null);
   const [dragOverSubIdx, setDragOverSubIdx] = useState<number | null>(null);
   const sidebarRef = useRef<HTMLDivElement>(null);
@@ -517,20 +518,6 @@ export default function FlowEditor({
       questionInputRef.current?.focus();
       questionInputRef.current?.setSelectionRange(newPos, newPos);
     });
-  }
-
-  async function handleTargetedGenerate() {
-    if (!onGenerateTargeted || !focusedQuestion || !aiEditPrompt.trim()) return;
-    setIsGeneratingTargeted(true);
-    try {
-      const res = await onGenerateTargeted(aiEditPrompt, focusedQuestion);
-      if (res.updatedQuestion) {
-        mutate(() => res.updatedQuestion!);
-      }
-      setAiEditPrompt("");
-    } finally {
-      setIsGeneratingTargeted(false);
-    }
   }
 
   // ── Actions ─────────────────────────────────────────────────────────────────
@@ -735,7 +722,7 @@ export default function FlowEditor({
               {/* Question text + metadata */}
               <div className="flex flex-col gap-3 p-5 pb-4">
                 {(() => {
-                  const hasTokens = /\{\{[a-z][a-z0-9_]*\}\}/.test(focusedQuestion.text);
+                  const hasTokens = /\{\{[a-z][a-z0-9_]*(?:\s*[+\-*]\s*\d+(?:\.\d+)?)?\}\}/.test(focusedQuestion.text);
                   const showOverlay = hasTokens && !questionFocused;
                   return (
                     <div className="relative">

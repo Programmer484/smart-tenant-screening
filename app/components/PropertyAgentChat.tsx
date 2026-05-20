@@ -1,0 +1,432 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import TextareaAutosize from "react-textarea-autosize";
+import type { Proposal } from "@/app/components/RuleProposalModal";
+import type { Question } from "@/lib/question";
+import type { LandlordField } from "@/lib/landlord-field";
+import type { AiInstructions, PropertyLinks, PropertyVariable } from "@/lib/property";
+
+// Block shape passed to / from the agent API. Mirrors the Anthropic block union.
+type Block =
+  | { type: "text"; text: string }
+  | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
+  | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean };
+
+type Message = { role: "user" | "assistant"; content: string | Block[] };
+
+type Property = {
+  title: string;
+  description: string;
+  fields: LandlordField[];
+  questions: Question[];
+  variables: PropertyVariable[];
+  links: PropertyLinks;
+  aiInstructions: AiInstructions;
+  agentMemory: string;
+};
+
+type Props = {
+  propertyId: string;
+  property: Property;
+  onProposal: (proposal: Proposal) => void;
+  onMemoryChange: (next: string) => void;
+};
+
+function getDisplayText(content: string | Block[]): string {
+  if (typeof content === "string") return content;
+  return content
+    .filter((b): b is Extract<Block, { type: "text" }> => b.type === "text")
+    .map((b) => b.text)
+    .join("")
+    .trim();
+}
+
+function hasVisibleText(m: Message): boolean {
+  return getDisplayText(m.content).length > 0;
+}
+
+const MD_COMPONENTS = {
+  p: (props: React.HTMLAttributes<HTMLParagraphElement>) => (
+    <p {...props} className="mb-2 last:mb-0" />
+  ),
+  ul: (props: React.HTMLAttributes<HTMLUListElement>) => (
+    <ul {...props} className="mb-2 list-disc pl-5 last:mb-0 space-y-0.5" />
+  ),
+  ol: (props: React.HTMLAttributes<HTMLOListElement>) => (
+    <ol {...props} className="mb-2 list-decimal pl-5 last:mb-0 space-y-0.5" />
+  ),
+  li: (props: React.HTMLAttributes<HTMLLIElement>) => <li {...props} className="leading-snug" />,
+  strong: (props: React.HTMLAttributes<HTMLElement>) => (
+    <strong {...props} className="font-semibold text-foreground" />
+  ),
+  em: (props: React.HTMLAttributes<HTMLElement>) => <em {...props} className="italic" />,
+  code: (props: React.HTMLAttributes<HTMLElement>) => (
+    <code {...props} className="rounded bg-black/5 px-1 py-0.5 font-mono text-xs text-teal-800" />
+  ),
+  pre: (props: React.HTMLAttributes<HTMLPreElement>) => (
+    <pre {...props} className="mb-2 overflow-x-auto rounded bg-black/5 p-2 text-xs last:mb-0" />
+  ),
+  a: (props: React.AnchorHTMLAttributes<HTMLAnchorElement>) => (
+    <a {...props} target="_blank" rel="noreferrer" className="text-teal-700 underline underline-offset-2 hover:text-teal-900" />
+  ),
+  h1: (props: React.HTMLAttributes<HTMLHeadingElement>) => (
+    <h3 {...props} className="mb-1.5 mt-2 text-sm font-semibold text-foreground first:mt-0" />
+  ),
+  h2: (props: React.HTMLAttributes<HTMLHeadingElement>) => (
+    <h3 {...props} className="mb-1.5 mt-2 text-sm font-semibold text-foreground first:mt-0" />
+  ),
+  h3: (props: React.HTMLAttributes<HTMLHeadingElement>) => (
+    <h3 {...props} className="mb-1.5 mt-2 text-sm font-semibold text-foreground first:mt-0" />
+  ),
+  hr: () => <hr className="my-2 border-black/10" />,
+  blockquote: (props: React.HTMLAttributes<HTMLQuoteElement>) => (
+    <blockquote {...props} className="mb-2 border-l-2 border-foreground/15 pl-2 italic text-foreground/65 last:mb-0" />
+  ),
+};
+
+export default function PropertyAgentChat({ propertyId, property, onProposal, onMemoryChange }: Props) {
+  const [open, setOpen] = useState(false);
+  const [view, setView] = useState<"chat" | "memory">("chat");
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (open) bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, open, loading]);
+
+  async function send() {
+    const text = input.trim();
+    if (!text || loading) return;
+    setInput("");
+
+    const userMessage: Message = { role: "user", content: text };
+    const nextHistory = [...messages, userMessage];
+    setMessages(nextHistory);
+    setLoading(true);
+
+    try {
+      const res = await fetch("/api/property-agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ propertyId, property, messages: nextHistory }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        toast.error(data.error ?? "Agent error");
+        // Roll back the user message so it's not stuck in failed state
+        setMessages(messages);
+        setInput(text);
+        return;
+      }
+
+      const newMessages: Message[] = Array.isArray(data.newMessages) ? data.newMessages : [];
+      // Replace the optimistic user message with the mention-expanded version, then append agent turns.
+      setMessages([...messages, userMessage, ...newMessages]);
+
+      if (data.proposal) {
+        onProposal({
+          newFields: data.proposal.newFields ?? [],
+          fieldUpdates: data.proposal.fieldUpdates ?? [],
+          deletedFieldIds: data.proposal.deletedFieldIds ?? [],
+          proposedQuestions: data.proposal.questions ?? [],
+          deletedQuestionIds: data.proposal.deletedQuestionIds ?? [],
+          variables: data.proposal.variables,
+          deletedVariableIds: data.proposal.deletedVariableIds ?? [],
+          links: data.proposal.links,
+          aiInstructions: data.proposal.aiInstructions,
+          notesToUser: data.proposal.notesToUser,
+        });
+      }
+      if (typeof data.agentMemory === "string") {
+        onMemoryChange(data.agentMemory);
+      }
+    } catch (err) {
+      console.error("[property-agent]", err);
+      toast.error("Something went wrong. Please try again.");
+      setMessages(messages);
+      setInput(text);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function startRecording() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) audioChunksRef.current.push(e.data);
+      };
+      recorder.start();
+      mediaRecorderRef.current = recorder;
+      setIsRecording(true);
+      setRecordingSeconds(0);
+      recordingTimerRef.current = setInterval(() => {
+        setRecordingSeconds((s) => {
+          if (s >= 299) {
+            void stopRecording();
+            return s;
+          }
+          return s + 1;
+        });
+      }, 1000);
+    } catch {
+      toast.error("Microphone access denied");
+    }
+  }
+
+  async function stopRecording() {
+    const recorder = mediaRecorderRef.current;
+    if (!recorder) return;
+    if (recordingTimerRef.current) { clearInterval(recordingTimerRef.current); recordingTimerRef.current = null; }
+    setIsRecording(false);
+    setIsTranscribing(true);
+    await new Promise<void>((resolve) => {
+      recorder.onstop = () => resolve();
+      if (recorder.state !== "inactive") recorder.stop();
+      else resolve();
+    });
+    recorder.stream.getTracks().forEach((t) => t.stop());
+    mediaRecorderRef.current = null;
+    const capturedSeconds = recordingSeconds;
+    try {
+      const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
+      const form = new FormData();
+      form.append("file", blob, "recording.webm");
+      form.append("propertyId", propertyId);
+      form.append("duration_seconds", String(capturedSeconds));
+      const res = await fetch("/api/transcribe", { method: "POST", body: form });
+      if (!res.ok) throw new Error("Transcription failed");
+      const { text } = (await res.json()) as { text: string };
+      if (text.trim()) setInput((prev) => (prev ? prev + " " + text.trim() : text.trim()));
+    } catch {
+      toast.error("Transcription failed — please try again");
+    } finally {
+      setIsTranscribing(false);
+      setRecordingSeconds(0);
+      audioChunksRef.current = [];
+    }
+  }
+
+  const visibleMessages = messages.filter(hasVisibleText);
+
+  return (
+    <div className="fixed bottom-8 right-8 z-50">
+      {open ? (
+        <div className="flex h-[600px] w-[420px] flex-col overflow-hidden rounded-2xl border border-black/10 bg-white shadow-xl">
+          {/* Header */}
+          <div className="flex items-center justify-between border-b border-black/8 px-4 py-3">
+            <div className="flex items-center gap-2">
+              <div className="flex h-6 w-6 items-center justify-center rounded-full bg-teal-700 text-white">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+                  <path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 17l-6.2 4.3 2.4-7.4L2 9.4h7.6L12 2z" />
+                </svg>
+              </div>
+              <span className="text-sm font-medium text-foreground">Property assistant</span>
+            </div>
+            <div className="flex items-center gap-1">
+              {view === "chat" && messages.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setMessages([])}
+                  className="rounded px-1.5 py-0.5 text-[11px] text-foreground/45 hover:bg-black/5 hover:text-foreground/75"
+                  aria-label="Clear chat"
+                >
+                  Clear
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setView(view === "memory" ? "chat" : "memory")}
+                aria-label={view === "memory" ? "Back to chat" : "Open memory editor"}
+                title={view === "memory" ? "Back to chat" : "Property memory"}
+                className={`rounded p-1 transition-colors ${view === "memory" ? "bg-teal-700/10 text-teal-700" : "text-foreground/40 hover:bg-black/5 hover:text-foreground"}`}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden>
+                  <path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" stroke="currentColor" strokeWidth="1.8" />
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" stroke="currentColor" strokeWidth="1.6" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="rounded p-1 text-foreground/40 hover:bg-black/5 hover:text-foreground"
+                aria-label="Close"
+              >
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                  <path d="M2 2l10 10M12 2L2 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          {view === "memory" ? (
+            <>
+              <div className="flex-1 overflow-y-auto p-4">
+                <p className="mb-2 text-xs text-foreground/55">
+                  Notes the assistant reads on every turn for this property. It can append here when the landlord shares durable facts (e.g. &ldquo;HOA bans pets&rdquo;). Edit or delete freely — changes save automatically.
+                </p>
+                <textarea
+                  value={property.agentMemory}
+                  onChange={(e) => onMemoryChange(e.target.value)}
+                  placeholder="(empty)
+e.g. — Building HOA does not allow pets of any kind.
+— Parking is $150/mo extra, not included in rent.
+— Landlord prefers concise question wording."
+                  className="h-[440px] w-full resize-none rounded-lg border border-foreground/10 bg-[#f7f9f8] px-3 py-2 font-mono text-xs leading-relaxed text-foreground placeholder:text-foreground/35 focus:border-teal-700/50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/15"
+                />
+              </div>
+              <div className="flex items-center justify-between border-t border-black/8 px-4 py-2 text-[11px] text-foreground/45">
+                <span>{property.agentMemory.length} chars · saved with property</span>
+                <button
+                  type="button"
+                  onClick={() => setView("chat")}
+                  className="rounded px-2 py-1 text-foreground/55 hover:bg-black/5 hover:text-foreground"
+                >
+                  ← Back to chat
+                </button>
+              </div>
+            </>
+          ) : (
+          <>
+          {/* Messages */}
+          <div className="flex-1 overflow-y-auto p-4 space-y-3">
+            {visibleMessages.length === 0 && (
+              <div className="space-y-2">
+                <p className="text-sm text-foreground/55">
+                  I can edit your screening flow, audit it for gaps, or answer questions about how RentScreen works.
+                </p>
+                {[
+                  "Audit my current questions and point out anything missing",
+                  "Add a question about pets and reject if they have more than 2",
+                  "How do branches work?",
+                ].map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => setInput(q)}
+                    className="block w-full rounded-lg border border-black/8 px-3 py-2 text-left text-xs text-foreground/60 hover:bg-[#f7f9f8] hover:text-foreground"
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+            )}
+            {visibleMessages.map((m, i) => {
+              const text = getDisplayText(m.content);
+              return (
+                <div key={i} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
+                  <div
+                    className={`max-w-[85%] rounded-xl px-3 py-2 text-sm leading-relaxed ${
+                      m.role === "user"
+                        ? "whitespace-pre-wrap bg-teal-700 text-white"
+                        : "bg-[#f7f9f8] text-foreground/85"
+                    }`}
+                  >
+                    {m.role === "user" ? (
+                      text
+                    ) : (
+                      <ReactMarkdown remarkPlugins={[remarkGfm]} components={MD_COMPONENTS}>{text}</ReactMarkdown>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+            {loading && (
+              <div className="flex justify-start">
+                <div className="rounded-xl bg-[#f7f9f8] px-3 py-2 text-sm text-foreground/40">
+                  Thinking…
+                </div>
+              </div>
+            )}
+            <div ref={bottomRef} />
+          </div>
+
+          {/* Input */}
+          <div className="border-t border-black/8 p-3">
+            <TextareaAutosize
+              minRows={2}
+              maxRows={8}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void send();
+                }
+              }}
+              placeholder="Ask, audit, or describe a change…"
+              disabled={loading || isTranscribing}
+              className="w-full resize-none rounded-lg border border-foreground/10 bg-[#f7f9f8] px-3 py-2 text-sm text-foreground placeholder:text-foreground/45 focus:border-teal-700/50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/15 disabled:opacity-50"
+            />
+            <div className="mt-2 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void (isRecording ? stopRecording() : startRecording())}
+                disabled={isTranscribing || loading}
+                aria-label={isRecording ? "Stop recording" : "Start recording"}
+                className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-40 ${
+                  isRecording ? "bg-red-500 text-white" : "bg-foreground/8 text-foreground/60 hover:bg-foreground/12 hover:text-foreground/80"
+                }`}
+              >
+                {isRecording && <span className="absolute inset-0 animate-ping rounded-full bg-red-400 opacity-50" />}
+                {isTranscribing ? (
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" className="animate-spin" aria-hidden>
+                    <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="2.5" strokeDasharray="40 20" />
+                  </svg>
+                ) : (
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden>
+                    <rect x="9" y="2" width="6" height="13" rx="3" fill="currentColor" />
+                    <path d="M5 10a7 7 0 0014 0" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                    <line x1="12" y1="19" x2="12" y2="23" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                  </svg>
+                )}
+              </button>
+              {isRecording && (
+                <span className="font-mono text-xs tabular-nums text-red-500">
+                  {`${Math.floor(recordingSeconds / 60)}:${String(recordingSeconds % 60).padStart(2, "0")}`}
+                  <span className="ml-1 text-red-400/70">/ 5:00</span>
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => void send()}
+                disabled={!input.trim() || loading || isRecording || isTranscribing}
+                className="ml-auto rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-medium text-white shadow-sm transition-colors hover:bg-teal-800 disabled:opacity-60"
+              >
+                {loading ? "Sending…" : "Send"}
+              </button>
+            </div>
+          </div>
+          </>
+          )}
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-label="Open property assistant"
+          className="flex h-12 w-12 items-center justify-center rounded-full bg-teal-700 text-white shadow-lg transition-transform hover:scale-105 hover:bg-teal-800"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden>
+            <path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 17l-6.2 4.3 2.4-7.4L2 9.4h7.6L12 2z" fill="currentColor" />
+          </svg>
+        </button>
+      )}
+    </div>
+  );
+}

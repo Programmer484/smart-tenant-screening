@@ -47,7 +47,6 @@ export async function GET() {
     propertyVariables: t.propertyVariables,
     existingFields: t.existingFields,
     existingQuestions: t.existingQuestions,
-    clarifyAnswers: t.clarifyAnswers,
     requirements: t.requirements,
     mockOutput: t.mockOutput,
   }));

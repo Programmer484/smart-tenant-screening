@@ -17,29 +17,94 @@ const OP_LABEL: Record<string, string> = {
   "==": "is", "!=": "is not", ">": ">", ">=": "≥", "<": "<", "<=": "≤",
 };
 
-function BranchList({ branches, fieldLabel, variables, depth = 0 }: {
+type DiffBranch = {
+  status: "added" | "removed" | "unchanged" | "modified";
+  branch: Branch;
+  oldBranch?: Branch;
+};
+
+function BranchList({ branches, oldBranches, fieldLabel, variables, depth = 0 }: {
   branches: Branch[];
+  oldBranches?: Branch[];
   fieldLabel: (id: string) => string;
   variables: PropertyVariable[];
   depth?: number;
 }) {
-  if (branches.length === 0) return null;
+  const getSig = (b: Branch) => `${b.condition.fieldId}|${b.condition.operator}|${b.condition.value}`;
+  
+  const diffs: DiffBranch[] = [];
+  const newSigs = new Map<string, Branch>();
+  
+  if (oldBranches) {
+    for (const b of branches) newSigs.set(getSig(b), b);
+    
+    // Find removed and modified
+    for (const ob of oldBranches) {
+      const sig = getSig(ob);
+      const nb = newSigs.get(sig);
+      if (!nb) {
+        diffs.push({ status: "removed", branch: ob });
+      } else {
+        const isModified = nb.outcome !== ob.outcome || nb.customMessage !== ob.customMessage || JSON.stringify(nb.subQuestions) !== JSON.stringify(ob.subQuestions);
+        if (isModified) {
+          diffs.push({ status: "modified", branch: nb, oldBranch: ob });
+        } else {
+          diffs.push({ status: "unchanged", branch: nb });
+        }
+        newSigs.delete(sig); // Mark as processed
+      }
+    }
+    // Anything left in newSigs is added
+    for (const nb of newSigs.values()) {
+      diffs.push({ status: "added", branch: nb });
+    }
+  } else {
+    for (const b of branches) {
+      diffs.push({ status: "added", branch: b });
+    }
+  }
+
+  if (diffs.length === 0) return null;
   return (
     <div className={`flex flex-col gap-1.5 ${depth > 0 ? "ml-4 mt-1.5" : "mt-2"}`}>
-      {branches.map((b) => {
+      {diffs.map(({ status, branch: b, oldBranch }) => {
         const style = OUTCOME_STYLES[b.outcome] ?? OUTCOME_STYLES.continue;
         const displayValue = resolveVarTokens(b.condition.value, variables);
         const condLabel = `${fieldLabel(b.condition.fieldId)} ${OP_LABEL[b.condition.operator] ?? b.condition.operator} ${displayValue}`;
+        
         return (
-          <div key={b.id} className={`rounded-lg border ${style.border} ${style.bg} px-2.5 py-1.5`}>
+          <div key={b.id || getSig(b)} className={`rounded-lg border px-2.5 py-1.5 ${
+            status === "removed" ? "border-red-200 bg-red-50/40 opacity-70" :
+            status === "added" && oldBranches ? "border-green-200 bg-green-50/40" :
+            status === "modified" ? "border-amber-200 bg-amber-50/40" :
+            `${style.border} ${style.bg}`
+          }`}>
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[10px] text-foreground/40 font-medium uppercase tracking-wide">if</span>
-              <span className="text-xs text-foreground/70 font-mono">{condLabel}</span>
-              <span className={`ml-auto text-[10px] font-semibold uppercase tracking-wide border rounded px-1.5 py-0.5 ${style.badge}`}>
-                {style.label}
-              </span>
+              {status === "added" && oldBranches && <span className="text-[10px] font-bold text-green-700 bg-green-200 px-1 rounded uppercase tracking-wider">+ New</span>}
+              {status === "removed" && <span className="text-[10px] font-bold text-red-700 bg-red-200 px-1 rounded uppercase tracking-wider">- Removed</span>}
+              {status === "modified" && <span className="text-[10px] font-bold text-amber-700 bg-amber-200 px-1 rounded uppercase tracking-wider">~ Changed</span>}
+              
+              <span className={`text-[10px] uppercase tracking-wide font-medium ${status === "removed" ? "text-red-900/40 line-through" : "text-foreground/40"}`}>if</span>
+              <span className={`text-xs font-mono ${status === "removed" ? "text-red-900/60 line-through" : "text-foreground/70"}`}>{condLabel}</span>
+              
+              <div className="ml-auto flex items-center gap-2">
+                {status === "modified" && oldBranch && (
+                  <span className={`text-[10px] font-semibold uppercase tracking-wide border rounded px-1.5 py-0.5 line-through opacity-50 ${OUTCOME_STYLES[oldBranch.outcome]?.badge ?? ""}`}>
+                    {OUTCOME_STYLES[oldBranch.outcome]?.label ?? oldBranch.outcome}
+                  </span>
+                )}
+                {status === "removed" ? (
+                  <span className={`text-[10px] font-semibold uppercase tracking-wide border rounded px-1.5 py-0.5 opacity-60 ${style.badge}`}>
+                    {style.label}
+                  </span>
+                ) : (
+                  <span className={`text-[10px] font-semibold uppercase tracking-wide border rounded px-1.5 py-0.5 ${style.badge}`}>
+                    {style.label}
+                  </span>
+                )}
+              </div>
             </div>
-            {b.subQuestions.length > 0 && (
+            {b.subQuestions.length > 0 && status !== "removed" && (
               <div className="mt-1.5 flex flex-col gap-1.5 border-l-2 border-blue-200 pl-2.5">
                 {b.subQuestions.map((sq) => (
                   <div key={sq.id} className="flex flex-col gap-0.5">
@@ -63,9 +128,15 @@ function BranchList({ branches, fieldLabel, variables, depth = 0 }: {
 
 export type Proposal = {
   newFields: LandlordField[];
+  /** Additive edits to existing enum fields (option lists only, for now). */
+  fieldUpdates: { id: string; addOptions: string[] }[];
+  /** Existing field ids to remove. Only applied when no remaining question/branch references them. */
+  deletedFieldIds: string[];
   proposedQuestions: Question[];
   deletedQuestionIds: string[];
   variables?: PropertyVariable[];
+  /** Existing variable ids to remove. Only applied when no remaining text/value references {{id}}. */
+  deletedVariableIds: string[];
   links?: Partial<PropertyLinks>;
   aiInstructions?: Partial<AiInstructions>;
   notesToUser?: string[];
@@ -134,8 +205,9 @@ export function ProposalReviewContent({
   onCancel?: () => void;
   showActions?: boolean;
 }) {
-  const hasFieldChanges = proposal.newFields.length > 0;
+  const hasFieldChanges = proposal.newFields.length > 0 || proposal.fieldUpdates.length > 0 || proposal.deletedFieldIds.length > 0;
   const hasQuestionChanges = proposal.proposedQuestions.length > 0 || proposal.deletedQuestionIds.length > 0;
+  const hasVarDeletions = proposal.deletedVariableIds.length > 0;
 
   const currentVars: PropertyVariable[] = existingVariables ?? [];
   const proposedVars = proposal.variables;
@@ -161,7 +233,7 @@ export function ProposalReviewContent({
     hasVariableChanges = newVars.length > 0 || modifiedVars.length > 0 || deletedVars.length > 0;
   }
 
-  const hasChanges = hasFieldChanges || hasQuestionChanges || hasVariableChanges;
+  const hasChanges = hasFieldChanges || hasQuestionChanges || hasVariableChanges || hasVarDeletions;
 
   const fieldLabel = (id: string) => {
     const f = existingFields?.find((ef) => ef.id === id) ?? proposal.newFields.find((nf) => nf.id === id);
@@ -211,6 +283,71 @@ export function ProposalReviewContent({
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+
+          {/* Field deletions */}
+          {proposal.deletedFieldIds.length > 0 && (
+            <div>
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-red-600">Fields to remove</h4>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {proposal.deletedFieldIds.map((id) => {
+                  const f = existingFields?.find((ef) => ef.id === id);
+                  return (
+                    <div key={id} className="rounded border border-red-200 bg-red-50 px-2 py-1 flex items-center gap-1.5 opacity-80">
+                      <span className="text-xs font-medium text-red-900 line-through">{f?.label || id}</span>
+                      <span className="text-[10px] text-red-700/60 uppercase tracking-widest">{id}</span>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="mt-1 text-[10px] text-red-600/70">Will be removed only if no remaining question/branch references them.</p>
+            </div>
+          )}
+
+          {/* Field Updates (enum option additions) */}
+          {proposal.fieldUpdates.length > 0 && (
+            <div>
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-amber-700">Enum options to add</h4>
+              <div className="mt-2 flex flex-col gap-2">
+                {proposal.fieldUpdates.map((u, i) => {
+                  const field = existingFields?.find((ef) => ef.id === u.id);
+                  const label = field?.label || u.id;
+                  return (
+                    <div key={i} className="flex flex-wrap items-center gap-2 rounded border border-amber-200 bg-amber-50/60 px-2.5 py-1.5">
+                      <span className="text-xs font-medium text-amber-900">{label}</span>
+                      <span className="text-[10px] text-amber-700/60 uppercase tracking-widest">{u.id}</span>
+                      <span className="text-amber-500">+</span>
+                      <div className="flex flex-wrap gap-1">
+                        {u.addOptions.map((opt, j) => (
+                          <span key={j} className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-900">
+                            {opt}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Variable deletions (existing-id-based) */}
+          {proposal.deletedVariableIds.length > 0 && (
+            <div>
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-red-600">Variables to remove</h4>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {proposal.deletedVariableIds.map((id) => {
+                  const v = existingVariables?.find((ev) => ev.id === id);
+                  return (
+                    <div key={id} className="rounded border border-red-200 bg-red-50 px-2 py-1 flex flex-col gap-0.5 opacity-80">
+                      <span className="text-[10px] font-medium text-red-900 line-through">{v?.label || id}</span>
+                      <span className="text-xs font-mono text-red-800/60 line-through">{v?.value ?? "—"}</span>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="mt-1 text-[10px] text-red-600/70">Will be removed only if no remaining question/branch references {`{{id}}`}.</p>
             </div>
           )}
 
@@ -312,19 +449,25 @@ export function ProposalReviewContent({
                         <div className="text-sm font-medium text-foreground">{resolveVarTokens(q.text, effectiveVars)}</div>
 
                         <div className="flex flex-wrap gap-1">
-                          {q.fieldIds.map((fid) => {
+                          {Array.from(new Set([...(isUpdate ? existing.fieldIds : []), ...q.fieldIds])).map((fid) => {
                             const isNewlyLinked = isUpdate && !existing.fieldIds.includes(fid);
+                            const isRemoved = isUpdate && !q.fieldIds.includes(fid);
+                            
                             return (
-                              <span key={fid} className={`text-[10px] rounded px-1.5 py-0.5 ${isNewlyLinked ? "bg-amber-100 text-amber-800 font-bold border border-amber-200" : "bg-black/5 text-black/50 border border-black/5"}`}>
-                                {isNewlyLinked ? "+" : ""}
+                              <span key={fid} className={`text-[10px] rounded px-1.5 py-0.5 ${
+                                isNewlyLinked ? "bg-green-100 text-green-800 font-bold border border-green-200" : 
+                                isRemoved ? "bg-red-100 text-red-800/60 font-medium border border-red-200 line-through" :
+                                "bg-black/5 text-black/50 border border-black/5"
+                              }`}>
+                                {isNewlyLinked ? "+" : isRemoved ? "-" : ""}
                                 {fid}
                               </span>
                             );
                           })}
                         </div>
 
-                        {q.branches.length > 0 && (
-                          <BranchList branches={q.branches} fieldLabel={fieldLabel} variables={effectiveVars} />
+                        {(q.branches.length > 0 || (isUpdate && existing.branches.length > 0)) && (
+                          <BranchList branches={q.branches} oldBranches={isUpdate ? existing.branches : undefined} fieldLabel={fieldLabel} variables={effectiveVars} />
                         )}
                       </div>
                     </li>

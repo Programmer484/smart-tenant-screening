@@ -25,7 +25,6 @@ export class MockOutputProvider implements OutputProvider {
 }
 
 import { POST as generateFields, buildSystemPrompt } from "@/app/api/generate-fields/route";
-import { POST as clarifyPrompt } from "@/app/api/clarify-prompt/route";
 
 // Stub for the real generation provider
 export class RealGenerationOutputProvider implements OutputProvider {
@@ -45,44 +44,10 @@ export class RealGenerationOutputProvider implements OutputProvider {
       variables: testCase.propertyVariables ?? [],
     };
 
-    // Phase 1: clarify (mirrors the property page UI flow). Fail-soft on error.
-    let clarifyingQuestionsAsked: string[] = [];
-    try {
-      const clarifyReq = new Request("http://localhost/api/clarify-prompt", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ description: prompt, ...sharedBody }),
-      });
-      const clarifyRes = await clarifyPrompt(clarifyReq);
-      const clarifyData = await clarifyRes.json();
-      if (Array.isArray(clarifyData.questions)) {
-        clarifyingQuestionsAsked = clarifyData.questions.filter((x: unknown): x is string => typeof x === "string");
-      }
-    } catch {
-      // ignore — proceed to generate with the original prompt
-    }
-
-    const clarifyingAnswersUsed: string[] = [];
-    let augmentedDescription = prompt;
-    if (clarifyingQuestionsAsked.length > 0) {
-      const supplied = testCase.clarifyAnswers ?? [];
-      const qaPairs = clarifyingQuestionsAsked
-        .map((q, i) => {
-          const a = (supplied[i] ?? "").trim();
-          clarifyingAnswersUsed.push(a);
-          return { q, a };
-        })
-        .filter((qa) => qa.a.length > 0);
-      if (qaPairs.length > 0) {
-        augmentedDescription += `\n\nAdditional context (clarifying answers):\n${qaPairs.map((qa) => `Q: ${qa.q}\nA: ${qa.a}`).join("\n\n")}`;
-      }
-    }
-
-    // Phase 2: generate.
     const req = new Request("http://localhost/api/generate-fields", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ description: augmentedDescription, ...sharedBody }),
+      body: JSON.stringify({ description: prompt, ...sharedBody }),
     });
 
     const res = await generateFields(req);
@@ -106,10 +71,8 @@ export class RealGenerationOutputProvider implements OutputProvider {
           0,
           testCase.propertyVariables ?? [],
         ),
-        user: augmentedDescription,
+        user: prompt,
       },
-      clarifyingQuestionsAsked: clarifyingQuestionsAsked.length > 0 ? clarifyingQuestionsAsked : undefined,
-      clarifyingAnswersUsed: clarifyingQuestionsAsked.length > 0 ? clarifyingAnswersUsed : undefined,
     };
   }
 }

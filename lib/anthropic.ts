@@ -1,28 +1,43 @@
 export const ANTHROPIC_VERSION = "2023-06-01";
 export const MODEL = "claude-opus-4-7";
 
+type CacheControl = { type: "ephemeral" };
+
+type SystemBlock = { type: "text"; text: string; cache_control?: CacheControl };
+
 type Tool = {
   name: string;
   description: string;
   input_schema: Record<string, unknown>;
+  cache_control?: CacheControl;
+};
+
+type AnthropicMessage = {
+  role: "user" | "assistant";
+  content: string | AnthropicBlock[];
 };
 
 type CallOptions = {
-  system: string;
-  messages: Array<{ role: string; content: string }>;
+  model?: string;
+  system: string | SystemBlock[];
+  messages: AnthropicMessage[];
   max_tokens?: number;
   tools?: Tool[];
   tool_choice?: { type: string; name?: string };
 };
 
-type AnthropicBlock = {
-  type: string;
-  text?: string;
-  input?: Record<string, unknown>;
-};
+export const HAIKU_MODEL = "claude-haiku-4-5";
+export const SONNET_MODEL = "claude-sonnet-4-6";
+
+export type AnthropicBlock =
+  | { type: "text"; text: string }
+  | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
+  | { type: "tool_result"; tool_use_id: string; content: string | AnthropicBlock[]; is_error?: boolean };
 
 type AnthropicResponse = {
   content: AnthropicBlock[];
+  stop_reason?: string;
+  usage?: { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number };
 };
 
 export async function callClaude(
@@ -37,7 +52,7 @@ export async function callClaude(
       "content-type": "application/json",
     },
     body: JSON.stringify({
-      model: MODEL,
+      model: opts.model ?? MODEL,
       max_tokens: opts.max_tokens ?? 1024,
       system: opts.system,
       messages: opts.messages,
@@ -67,8 +82,8 @@ export class ClaudeApiError extends Error {
 export function extractText(response: AnthropicResponse): string {
   return (
     response.content
-      ?.filter((b) => b.type === "text")
-      .map((b) => b.text ?? "")
+      ?.filter((b): b is Extract<AnthropicBlock, { type: "text" }> => b.type === "text")
+      .map((b) => b.text)
       .join("")
       .trim() ?? ""
   );

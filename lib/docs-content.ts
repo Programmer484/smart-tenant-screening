@@ -8,7 +8,7 @@ export const DOCS_SECTIONS: DocsSection[] = [
   {
     id: "what-is-rentscreen",
     title: "What is RentScreen?",
-    content: `RentScreen lets you screen rental applicants automatically using an AI-powered chat interview. Instead of manually following up with every interested tenant, you set up a screening once and share a link. Applicants answer your questions in a natural conversation, and RentScreen qualifies, rejects, or flags them for review — no manual effort required.
+    content: `RentScreen lets you screen rental applicants automatically using an AI-powered chat interview. Instead of manually following up with every interested tenant, you set up a screening once and share a link. Applicants answer your questions in a natural conversation, and RentScreen qualifies or rejects them — no manual effort required.
 
 The whole process has two sides:
 - **You (the landlord):** Configure your property, define what you want to know, and set your requirements. Then share a link.
@@ -22,7 +22,7 @@ The whole process has two sides:
 **To create your first property:**
 1. Click **New Property**
 2. Give it a title (e.g. "2BR Apartment on Main St") and a short description of the rental
-3. Work through the tabs — Fields, Questions, Rules — to configure what you want to collect
+3. Work through the tabs — Details, Fields, Questions, Rules — to configure what you want to collect
 4. Go to the **Links** tab and copy your shareable link
 5. Send that link to anyone interested in the property
 
@@ -35,26 +35,19 @@ That's it. Applicants will chat with the AI, and you'll see their results in the
 
 **The recommended workflow:**
 1. Write a detailed property description in the **Details** tab
-2. Go to **Questions** → click **Generate with AI** → describe what you want to collect
-3. Review the proposed questions and apply them
-4. Go to **Rules** → type your requirements → click **Generate with AI**
-5. Review the proposed rules and apply them
-6. Test by opening your share link yourself, then share it
+2. Open the **Property assistant** chat (floating button, bottom-right) and describe what you want to collect
+3. Review the proposed changes and apply them
+4. Ask the assistant to audit your flow ("anything missing?")
+5. Test by opening your share link yourself, then share it
 
-That's it. You rarely need to touch the Fields tab directly — AI creates the fields your questions and rules need automatically.
+That's it. You rarely need to touch the Fields tab directly — the assistant creates the fields your questions and rules need automatically.
 
 ---
 
 **Where AI is available:**
 
-**Questions tab — bulk generation**
-The main "Generate with AI" button at the bottom of the Questions tab. Type a prompt and AI will create, modify, or remove questions across your entire setup. It also creates any new fields those questions need.
-
-**Questions tab — single question edit**
-Click any individual question to select it, then use the AI input that appears to rewrite or adjust just that one question. Use this for targeted changes like "make this more conversational" or "add a follow-up if they say yes."
-
-**Rules tab — bulk generation**
-The "Generate with AI" prompt at the bottom of the Rules tab. Describe your requirements and AI will propose a full set of rules. If a rule needs a field that doesn't exist yet, AI creates it.
+**Property assistant chat**
+The floating chat button on every property page. Use it to draft new questions, edit existing ones, add or modify rules, change variables or links, audit the current flow for gaps, or ask product questions. The assistant has full context of your property and shows a reviewable proposal before any change is applied.
 
 ---
 
@@ -79,9 +72,9 @@ The difference: the second prompt tells AI your actual numbers, your actual rest
 
 ---
 
-**The clarifying questions feature**
+**Clarifying questions in chat**
 
-If your prompt is ambiguous, AI will ask you a few follow-up questions before generating anything. Answer them — the more context you provide, the better the output. You can also skip them if you'd rather just see what AI produces.
+If your request is ambiguous, the assistant will ask follow-up questions in chat before drafting changes. Answer them — the more context you provide, the better the output.
 
 ---
 
@@ -103,121 +96,152 @@ Manual editing is for small, final-pass changes:
 If you're adding new questions, removing a section, or restructuring your flow — use AI. It's faster, and it keeps your fields and questions in sync automatically.`,
   },
   {
+    id: "details",
+    title: "Deep Dive: Details",
+    content: `The **Details** tab is the foundation of your property's screening setup.
+
+It contains two primary elements:
+- **Title:** The name of your property listing (e.g. "Sunny 2BR in Downtown"). This is visible to you in your dashboard and helps you identify the listing.
+- **Description:** A free-form text area where you provide an exhaustive description of the rental.
+
+**Why the Description is Critical:**
+The description acts as the "brain" for the AI during the chat interview. When an applicant asks a question (like "Are utilities included?", "Is there parking?", or "When is the apartment available?"), the AI will scan this description to find the answer.
+
+**Best Practices for the Details Tab:**
+1. **Be Comprehensive:** Include rent amounts, deposit requirements, utility details, parking availability, pet policies, lease lengths, and move-in dates.
+2. **State Requirements Clearly:** If you have strict rules (e.g., "No smoking", "Minimum 650 credit score", "Require 3x rent in monthly income"), state them here so the AI knows what your baselines are.
+3. **Neighborhood & Amenities:** Add details about the neighborhood, building amenities, or transit options so the AI can answer lifestyle questions.
+4. **Don't leave it blank:** A blank description means the AI will have to say "I don't have that information, please contact the landlord" for almost every applicant question.`,
+  },
+  {
     id: "fields",
-    title: "Fields — What You Want to Know",
-    content: `Fields are the pieces of information you want to collect from each applicant. Think of them as the columns on a rental application form.
+    title: "Deep Dive: Fields",
+    content: `The **Fields** tab defines your data schema. Think of fields as the columns on a spreadsheet or the blanks on a traditional paper application form.
 
-**Examples of fields you might create:**
-- Monthly income (number)
-- Move-in date (date)
-- Has pets (yes/no)
-- Current city (text)
-- Employment status (a choice between "employed", "self-employed", "retired", etc.)
+**How Fields Work:**
+- Every piece of information you want to collect (like "Monthly Income" or "Move-in Date") must be represented as a field.
+- The AI extracts data from the applicant's natural chat responses and saves it into these fields.
+- Fields are the building blocks for **Questions** and **Rules**. A question asks for the field, and a rule evaluates the field.
 
-**Field types:**
-- **Text** — any open-ended answer
-- **Number** — a numeric value (income, credit score, etc.)
-- **Date** — a specific date (move-in date, lease start, etc.)
-- **Yes/No** — a simple true or false
-- **Choice** — a fixed list of options you define
+**Field Types:**
+- **Text:** Open-ended answers (e.g., Current City, Employer Name).
+- **Number:** Numeric values used for math or comparisons (e.g., Monthly Income, Credit Score).
+- **Date:** Specific calendar dates (e.g., Target Move-in Date).
+- **Boolean (Yes/No):** True or false values (e.g., Has Pets, Has Prior Evictions).
+- **Choice (Enum):** A fixed list of options the AI must categorize the answer into (e.g., Employment Status: "Employed", "Self-employed", "Retired").
 
-You can let AI suggest fields based on your property description by clicking **Suggest fields** — it'll propose a starter set you can tweak.
-
-Fields are referenced by your questions and rules, so create them before building those out.`,
+**Best Practices:**
+- Rely on the AI Assistant to generate fields for you. If you ask the AI to "Add a question about pets", it will automatically create a "has_pets" boolean field.
+- Ensure Enum fields have clear, distinct options.
+- Keep field IDs in \`snake_case\` (e.g., \`monthly_income\`) for consistency.`,
   },
   {
     id: "questions",
-    title: "Questions — The Interview",
-    content: `Questions are what the AI actually asks during the chat. You write them once; the AI delivers them conversationally to each applicant.
+    title: "Deep Dive: Questions",
+    content: `The **Questions** tab is where you design the flow of the interview.
 
-**How questions work:**
-- Each question is tied to one or more fields. When the applicant answers, RentScreen extracts the field values automatically.
-- Questions are asked in the order you define.
-- If an applicant's answer covers multiple questions at once, the AI handles it gracefully.
+**The Flow Editor:**
+- Questions are asked in the order you define. You can drag and drop them to reorder.
+- Each question must be linked to at least one **Field**. When the applicant answers the question, the AI populates the linked field(s).
+- A single question can collect multiple fields (e.g., "Do you have pets, and if so, how many?" can collect both \`has_pets\` and \`pet_count\`).
 
-**Conditional follow-ups:**
-You can add branches to a question so that different follow-up questions are shown depending on the answer. For example:
-- "Do you have pets?" → if yes, ask "How many and what kind?"
+**Conditional Follow-ups (Branches):**
+You can create dynamic conversation paths using branches.
+- If an applicant answers a certain way, you can trigger specific follow-up sub-questions.
+- Example: If the applicant answers "Yes" to "Do you have pets?", the branch can ask "What kind of pets and how much do they weigh?".
+- If they answer "No", the branch is skipped.
 
-**Variables in questions:**
-You can insert variables like \`{{monthly_rent}}\` into question text so the AI states your actual numbers. Define variables in the Variables tab, then reference them anywhere in your questions.
+**Variables in Questions:**
+You can inject dynamic text into your questions using variables. If you write: "The rent is {{monthly_rent}} per month. Does that work for you?", the AI will replace \`{{monthly_rent}}\` with the value you defined in the Variables tab.
 
-**Tips:**
-- Write questions the way you'd naturally ask them in conversation
-- One question per topic keeps the chat flowing naturally
-- You don't need to ask about every field — if the applicant mentions something unprompted, the AI will pick it up`,
+**Best Practices:**
+- Write questions conversationally. The AI will adopt this phrasing.
+- Don't overcrowd one question. Ask about one or two related topics at a time to keep the chat natural.
+- Let the AI handle edge cases. If an applicant answers multiple questions at once, the AI is smart enough to skip the questions it already has answers for.`,
   },
   {
     id: "variables",
-    title: "Variables — Reusable Values",
-    content: `Variables let you define key details about your property once and reuse them across your questions.
+    title: "Deep Dive: Variables",
+    content: `The **Variables** tab allows you to define reusable values that act as the single source of truth for your property's numbers and policies.
 
-For example, if your rent is $2,500/month, create a variable called \`monthly_rent\` with the value \`$2,500\`. Then in your questions you can write: "Our rent is {{monthly_rent}} per month — does that work for your budget?"
+**What are Variables?**
+Variables are key-value pairs (like \`monthly_rent = 2500\`) that you can reference throughout your Questions and Rules.
 
-If you change the rent, you update it in one place and all questions update automatically.
+**How to Use Them:**
+1. **In Questions:** Use the \`{{variable_id}}\` syntax in your question text. Example: "Our minimum lease is {{lease_length}} months." If you ever change the lease length in the Variables tab, all your questions update automatically.
+2. **In Rules:** You can use variables as the threshold for branch rules. Example: Reject if \`monthly_income\` < \`{{minimum_income}}\`. You can even do math: Reject if \`move_in_date\` > \`{{availability_date}} + 30\`.
 
-**Common variables to create:**
-- \`monthly_rent\` — the asking rent
-- \`move_in_date\` — target move-in date
-- \`lease_length\` — e.g. 12 months
-- \`deposit_amount\` — security deposit`,
+**Common Variables to Create:**
+- \`monthly_rent\` — e.g., 2500
+- \`minimum_income\` — e.g., 7500 (often 3x rent)
+- \`availability_date\` — e.g., 2026-08-01
+- \`security_deposit\` — e.g., 2500
+
+**Best Practices:**
+- Use variables for any number or date that might change in the future. It saves you from having to hunt down hardcoded values inside question text or rule logic.`,
   },
   {
     id: "rules",
-    title: "Rules — Automatic Screening",
-    content: `Rules let you define hard requirements or disqualifiers. After the AI collects an applicant's answers, the rules engine evaluates them automatically and determines the outcome.
+    title: "Deep Dive: Rules",
+    content: `The **Rules** tab provides a summary of all the automated screening logic embedded in your interview flow.
 
-**Rule types:**
+**How Rules Work:**
+Rules in RentScreen are actually powered by the branches attached to your questions. The Rules tab aggregates all these branches and displays them in a clear, easy-to-read format.
 
-- **Reject** — If this condition is met, the applicant is automatically rejected. Use for hard disqualifiers (e.g. income below a threshold, has evictions).
-- **Require** — The applicant must meet this condition to qualify. If they don't, they get a chance to clarify before being rejected.
-- **Flag for review** — If this condition is met, the application is flagged so you can review it manually instead of auto-deciding.
+**Rule Outcomes:**
+- **Reject:** The hard disqualifier. If an applicant triggers a Reject rule (e.g., \`has_evictions == true\`), the chat politely informs them they don't meet the criteria and ends the interview.
+- **Follow-ups:** Navigates the applicant down a specific path of sub-questions based on their answer.
+- **Continue:** The default, which just moves to the next question.
 
-**Example rules:**
-- Reject if: monthly income is less than $7,500
-- Reject if: has eviction history is true
-- Require: credit score is greater than 650
-- Flag for review: move-in date is before June 1
+**Evaluating Logic:**
+Rules evaluate the data extracted into your **Fields**.
+- For Number and Date fields, you can use operators like \`<\`, \`>\`, \`<=\`, \`>=\`, \`==\`, \`!=\`.
+- For Text, Boolean, and Choice fields, you use \`==\` and \`!=\`.
 
-**AI-suggested rules:**
-Click **Suggest rules** and RentScreen will propose a set of rules based on your property description and the fields you've defined. You can accept, edit, or discard each suggestion.
+**Best Practices:**
+- Order matters. The system evaluates questions and rules in the order they appear in the flow. Put your absolute dealbreakers (like income or evictions) early in the chat so unqualified applicants are rejected quickly, saving everyone time.`,
+  },
+  {
+    id: "links",
+    title: "Deep Dive: Links",
+    content: `The **Links** tab is the final step before you go live. It contains your sharing URLs and automated hand-off links.
 
-Rules are evaluated in order. The first violation determines the outcome, so put your most important disqualifiers first.`,
+**Your Shareable Link:**
+You will see a main URL like \`rentscreen.app/chat/your-property-slug\`.
+- This is the link you post on Zillow, Craigslist, Facebook Marketplace, or send via email.
+- Anyone with this link can start an interview without creating an account.
+- **Debug Mode:** If you add \`?debug=1\` to the end of the URL (e.g., \`.../chat/slug?debug=1\`), you can take the interview yourself and see a real-time debugging panel showing exactly how the AI is extracting fields and evaluating rules.
+
+**Success Hand-off Links:**
+You can provide two optional URLs that are automatically presented *only* to applicants who successfully pass all your rules and finish the interview:
+- **Video Tour Link:** A YouTube, Vimeo, or Google Drive link showing a walkthrough of the property.
+- **Booking Link:** A Calendly or scheduling link letting the qualified applicant book an in-person viewing immediately.
+
+**Why this is powerful:** 
+It fully automates your pipeline. Unqualified leads are rejected politely, and qualified leads are automatically handed a calendar link to book a showing, all while you sleep.`,
   },
   {
     id: "ai-behavior",
-    title: "AI Behavior — Customize the Conversation",
-    content: `The AI Behavior tab lets you control how the AI conducts the interview.
+    title: "Deep Dive: AI Behavior",
+    content: `The **AI Behavior** tab gives you deep control over the "personality" and guardrails of the AI interviewer.
 
-**Style instructions:**
-Write a plain-English description of the tone and style you want. For example:
-- "Be professional and concise. Keep responses short — two sentences max."
-- "Be warm and friendly. Use casual language and make applicants feel welcome."
+**Tone & Style:**
+- **Style Instructions:** Write plain English rules for how the AI should talk. E.g., "Be warm, welcoming, and use emojis." or "Be highly professional, concise, and do not use filler words." The AI will adopt this persona.
+- **Example Conversations:** Provide a sample script. If you provide a short snippet showing the exact phrasing you like, the AI will heavily mimic your style.
 
-**Example conversations:**
-Provide sample exchanges that show exactly how you want the AI to speak. The AI will match that tone and phrasing.
+**Off-Topic Handling:**
+Applicants often ask questions instead of answering yours. You can control how the AI reacts:
+- **Redirect:** The AI will briefly acknowledge the question but immediately pivot back to the screening process.
+- **Answer using description:** The AI will look at your Details tab description to answer their question before continuing.
+- **Off-Topic Limit:** Set a limit on how many off-topic questions an applicant can ask before the AI forces them back to the interview to prevent abuse.
 
-**Off-topic handling:**
-Choose how to handle applicants who ask unrelated questions or go off-track. You can have the AI redirect them back to screening questions, or answer general property questions using your description.
+**Rejection Message:**
+Customize exactly what the AI says when a rule triggers a "Reject" outcome.
+- Example: "Thank you for your interest. Unfortunately, we require a minimum credit score of 650 for this property. We appreciate your time and wish you the best in your search."
 
-**Rejection message:**
-Write the message the AI delivers when an applicant doesn't qualify. You can make this as polite and specific as you like.`,
-  },
-  {
-    id: "sharing",
-    title: "Sharing Your Screening Link",
-    content: `Once your property is configured, go to the **Links** tab on the property editor.
-
-You'll see a shareable URL that looks like: \`rentscreen.app/chat/your-property-slug\`
-
-Anyone with this link can start a screening interview — no account required. Post it in your rental listing, email it to interested applicants, or add it to a property website.
-
-**Video and booking links:**
-You can also add two optional URLs that get shared with qualified applicants at the end of their interview:
-- **Video tour link** — a link to a walkthrough video of the property
-- **Booking link** — a link for them to schedule a viewing (Calendly, etc.)
-
-Qualified applicants will receive these links automatically as part of their results.`,
+**Best Practices:**
+- Keep style instructions simple. "Short and friendly" is usually best.
+- Always provide a polite rejection message to ensure a good applicant experience, even for those who don't qualify.`,
   },
   {
     id: "applicants",
@@ -228,7 +252,6 @@ Qualified applicants will receive these links automatically as part of their res
 - **Qualified** — passed all your rules; received the booking/video links
 - **Rejected** — did not meet your requirements
 - **In progress** — started but hasn't finished yet
-- **Review** — flagged by a rule for manual review
 
 **Filtering:**
 Use the status filter to focus on the group you care about. You can also filter by property if you have multiple listings.

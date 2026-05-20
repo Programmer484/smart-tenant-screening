@@ -99,29 +99,14 @@ export default async function PropertiesPage() {
                   </div>
                 </Link>
                 <div className="flex items-center gap-2 border-t border-black/5 px-6 py-3">
-                  {chatReady ? (
-                    <Link
-                      href={`/chat/${p.slug || p.id}`}
-                      target="_blank"
-                      className="rounded-lg border border-black/10 px-3 py-1.5 text-xs font-medium text-[#1a2e2a]/60 transition-colors hover:bg-[#f7f9f8] hover:text-[#1a2e2a]"
-                    >
-                      Chat
-                    </Link>
-                  ) : (
-                    <span
-                      title={`Fix ${chatIssues.length} issue${chatIssues.length === 1 ? "" : "s"} before the chat is available`}
-                      className="cursor-not-allowed rounded-lg border border-black/5 px-3 py-1.5 text-xs font-medium text-[#1a2e2a]/25"
-                    >
-                      Chat
-                    </span>
-                  )}
+
                   <Link
                     href={`/applicants?property=${p.id}`}
                     className="rounded-lg border border-black/10 px-3 py-1.5 text-xs font-medium text-[#1a2e2a]/60 transition-colors hover:bg-[#f7f9f8] hover:text-[#1a2e2a]"
                   >
                     Applicants
                   </Link>
-                  <PropertyCardActions propertyId={p.id} propertyTitle={p.title} slug={p.slug || p.id} />
+                  <PropertyCardActions propertyId={p.id} propertyTitle={p.title} slug={p.slug || p.id} status={status} />
                 </div>
               </div>
             );

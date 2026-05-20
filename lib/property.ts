@@ -18,8 +18,6 @@ export type AiInstructions = {
   offTopicLimit: number;
   /** Follow-up messages allowed after qualification (0 = close immediately) */
   qualifiedFollowUps: number;
-  /** How to handle questions not covered by the property description */
-  unknownInfoBehavior: "deflect" | "ignore";
   /** Instruction for the AI when an applicant fails a rule */
   rejectionPrompt: string;
   /** Custom opening instruction when the applicant's name is known */
@@ -33,7 +31,6 @@ export const DEFAULT_AI_INSTRUCTIONS: AiInstructions = {
   examples: [],
   offTopicLimit: 3,
   qualifiedFollowUps: 3,
-  unknownInfoBehavior: "deflect",
   rejectionPrompt: "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
   greetingWithName: "",
   greetingWithoutName: "",
@@ -79,6 +76,8 @@ export type PropertyRecord = {
   ai_instructions: AiInstructions;
   /** Landlord-defined template variables inserted into question text */
   variables: PropertyVariable[];
+  /** Free-form notes the landlord-assistant chatbot reads and can append to. */
+  agent_memory: string;
   published_state?: PublishedState | null;
   created_at: string;
   updated_at: string;

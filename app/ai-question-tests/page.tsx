@@ -12,8 +12,11 @@ type LoadedTestCase = Omit<TestCase, "mockOutput"> & { mockOutput: TestCase["moc
 function proposalFromOutput(output: TestCase["mockOutput"]): Proposal {
   return {
     newFields: output?.newFields ?? [],
+    fieldUpdates: output?.fieldUpdates ?? [],
+    deletedFieldIds: [],
     proposedQuestions: output?.questions ?? [],
     deletedQuestionIds: output?.deletedQuestionIds ?? [],
+    deletedVariableIds: [],
   };
 }
 
@@ -353,8 +356,11 @@ export default function AiQuestionTestsPage() {
               // Full result view
               const mappedProposal: Proposal = {
                 newFields: r.output?.newFields ?? [],
+                fieldUpdates: r.output?.fieldUpdates ?? [],
+                deletedFieldIds: [],
                 proposedQuestions: r.output?.questions ?? [],
                 deletedQuestionIds: r.output?.deletedQuestionIds ?? [],
+                deletedVariableIds: [],
               };
 
               return (
@@ -386,25 +392,6 @@ export default function AiQuestionTestsPage() {
                         <h4 className="text-sm font-semibold uppercase tracking-wider text-gray-500 mb-2">Test Case</h4>
                         <TestCaseDetails testCase={testCase} />
                       </section>
-
-                      {r.output?.clarifyingQuestionsAsked && r.output.clarifyingQuestionsAsked.length > 0 && (
-                        <section>
-                          <h4 className="text-sm font-semibold uppercase tracking-wider text-gray-500 mb-2">Clarifying Questions Asked by AI</h4>
-                          <div className="bg-amber-50 border border-amber-200 p-3 rounded-lg space-y-2 text-sm">
-                            {r.output.clarifyingQuestionsAsked.map((q, i) => {
-                              const a = r.output?.clarifyingAnswersUsed?.[i] ?? "";
-                              return (
-                                <div key={i} className="flex flex-col gap-0.5">
-                                  <div className="text-amber-900 font-medium">Q: {q}</div>
-                                  <div className={a ? "text-amber-800 pl-3" : "text-amber-700/60 italic pl-3"}>
-                                    A: {a || "(skipped — no clarifyAnswers entry for this index)"}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </section>
-                      )}
 
                       {r.evaluation && (
                         <section>

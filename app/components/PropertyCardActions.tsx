@@ -10,10 +10,12 @@ export function PropertyCardActions({
   propertyId,
   propertyTitle,
   slug,
+  status,
 }: {
   propertyId: string;
   propertyTitle: string;
   slug: string;
+  status: string;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -34,6 +36,10 @@ export function PropertyCardActions({
 
   async function handleCopyLink() {
     setMenuOpen(false);
+    if (status !== "published") {
+      toast.error("Publish this property before sharing the live link");
+      return;
+    }
     setShareModalOpen(true);
   }
 

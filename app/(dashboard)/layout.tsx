@@ -41,6 +41,15 @@ export default async function DashboardLayout({
               All Applicants
             </Link>
             <Link
+              href="/account"
+              className="flex items-center gap-1.5 rounded-lg border border-black/10 bg-white px-3 py-1.5 text-sm text-[#1a2e2a]/70 transition-colors hover:bg-[#f7f9f8]"
+            >
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden>
+                <path d="M2 11h10M3 11v-3a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v3M5 7V5a2 2 0 0 1 4 0v2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+              </svg>
+              Usage
+            </Link>
+            <Link
               href="/docs"
               className="flex items-center gap-1.5 rounded-lg border border-black/10 bg-white px-3 py-1.5 text-sm text-[#1a2e2a]/70 transition-colors hover:bg-[#f7f9f8]"
             >

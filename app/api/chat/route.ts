@@ -5,7 +5,8 @@ import type { AiInstructions, PropertyLinks, PropertyVariable } from "@/lib/prop
 import { resolveAiInstructions, DEFAULT_LINKS } from "@/lib/property";
 import { createServiceClient } from "@/lib/supabase/service";
 import { evalBranchCondition } from "@/lib/rule-engine";
-import { callClaude, ClaudeApiError } from "@/lib/anthropic";
+import { callClaude, ClaudeApiError, MODEL } from "@/lib/anthropic";
+import { recordAnthropicUsage, resolveLandlordForProperty } from "@/lib/usage-recorder";
 
 type IncomingMessage = { role: "user" | "assistant"; content: string };
 type Extraction = { fieldId: string; value: string };
@@ -98,16 +99,6 @@ function walkTree(
   const sorted = [...qs].sort((a, b) => a.sort_order - b.sort_order);
 
   for (const q of sorted) {
-    // Recapture questions are treated as unanswered until explicitly completed,
-    // even if their fields were filled by an earlier question.
-    const allFilled = (q.recapture && !completedQIds.has(q.id))
-      ? false
-      : q.fieldIds.every((fid) => answers[fid] !== undefined);
-
-    if (!allFilled) {
-      return { nextQuestion: q, branchOutcome: null };
-    }
-
     const matchingBranch = q.branches.find((b) =>
       evalBranchCondition(b.condition, fields, answers, variables),
     );
@@ -119,6 +110,16 @@ function walkTree(
       const sub = walkTree(matchingBranch.subQuestions, fields, answers, variables, completedQIds);
       if (sub.nextQuestion || sub.branchOutcome) return sub;
     }
+
+    // Recapture questions are treated as unanswered until explicitly completed,
+    // even if their fields were filled by an earlier question.
+    const allFilled = (q.recapture && !completedQIds.has(q.id))
+      ? false
+      : q.fieldIds.every((fid) => answers[fid] !== undefined);
+
+    if (!allFilled) {
+      return { nextQuestion: q, branchOutcome: null };
+    }
   }
 
   return { nextQuestion: null, branchOutcome: null };
@@ -128,9 +129,31 @@ function walkTree(
 
 function interpolateVars(text: string, variables: PropertyVariable[]): string {
   if (!variables.length) return text;
-  return text.replace(/\{\{([^}]+)\}\}/g, (_, key) => {
-    const v = variables.find((x) => x.id === key.trim());
-    return v !== undefined ? v.value : `{{${key}}}`;
+  return text.replace(/\{\{([^}]+)\}\}/g, (_, expr) => {
+    const m = expr.trim().match(/^([a-z][a-z0-9_]*)(?:\s*([+\-*])\s*(\d+(?:\.\d+)?))?$/);
+    if (!m) return `{{${expr}}}`;
+    const [, key, op, offsetStr] = m;
+    const v = variables.find((x) => x.id === key);
+    if (!v) return `{{${expr}}}`;
+    
+    if (!op) return v.value;
+    
+    const offsetNum = parseFloat(offsetStr);
+    if (v.value_kind === "date") {
+      const ts = Date.parse(v.value);
+      if (isNaN(ts)) return v.value;
+      if (op === "*") return v.value;
+      const d = new Date(ts + (op === "+" ? 1 : -1) * offsetNum * 86_400_000);
+      return d.toISOString().slice(0, 10);
+    }
+    if (v.value_kind === "number") {
+      const num = Number(v.value);
+      if (isNaN(num)) return v.value;
+      if (op === "*") return String(num * offsetNum);
+      return String(op === "+" ? num + offsetNum : num - offsetNum);
+    }
+    
+    return v.value;
   });
 }
 
@@ -177,9 +200,7 @@ function buildSystemPrompt(
     : "  None defined.";
 
   const groundingInstruction =
-    ai.unknownInfoBehavior === "ignore"
-      ? "Do not answer questions about details not covered above. Redirect the applicant back to the screening questions."
-      : "Only answer property questions using the property description above. If the information is not there, say you don't have that detail and suggest contacting the landlord. Never invent details.";
+    "Only answer property questions using the property description above. If the information is not there, say you don't have that detail and suggest contacting the landlord, then redirect the applicant back to the screening questions. Never invent details.";
 
   let nextInstruction: string;
   if (nextQuestion) {
@@ -309,6 +330,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "No messages provided" }, { status: 400 });
   }
 
+  // Landlord attribution for usage tracking. propertyId is the only path to user_id.
+  const landlordId = propertyId ? await resolveLandlordForProperty(propertyId) : null;
+
   // ── PHASE 1: Extract fields ──
 
   const extractSystem = buildSystemPrompt(title, description, fields, questions, answers, ai, variables);
@@ -328,8 +352,19 @@ export async function POST(req: Request) {
     throw err;
   }
 
+  if (landlordId && extractData.usage) {
+    void recordAnthropicUsage({
+      userId: landlordId,
+      propertyId,
+      source: "tenant_chat",
+      model: MODEL,
+      usage: extractData.usage,
+      metadata: { phase: "extract", sessionId },
+    });
+  }
+
   const extractBlock = extractData.content?.find((b) => b.type === "tool_use");
-  const extractInput = extractBlock?.input as { extracted?: Extraction[]; message_relevant?: boolean } | undefined;
+  const extractInput = (extractBlock && extractBlock.type === "tool_use" ? extractBlock.input : undefined) as { extracted?: Extraction[]; message_relevant?: boolean } | undefined;
 
   const rawExtracted    = Array.isArray(extractInput?.extracted) ? extractInput.extracted : [];
   const messageRelevant = extractInput?.message_relevant !== false;
@@ -393,7 +428,7 @@ export async function POST(req: Request) {
   } else if (branchOutcome === "reject") {
     sessionStatus = "rejected";
     const msg = triggerBranch?.customMessage || ai.rejectionPrompt;
-    responseContext = `\n\nIMPORTANT — REJECTION (BRANCH RULE):\nBased on the applicant's answers, they do not meet the requirements for this listing. ${msg}`;
+    responseContext = `\n\nIMPORTANT — REJECTION (BRANCH RULE):\n${msg}`;
   } else if (isQualified || interviewDone) {
     const limit = ai.qualifiedFollowUps;
 
@@ -442,8 +477,19 @@ export async function POST(req: Request) {
     throw err;
   }
 
+  if (landlordId && respondData.usage) {
+    void recordAnthropicUsage({
+      userId: landlordId,
+      propertyId,
+      source: "tenant_chat",
+      model: MODEL,
+      usage: respondData.usage,
+      metadata: { phase: "respond", sessionId },
+    });
+  }
+
   const respondBlock = respondData.content?.find((b) => b.type === "tool_use");
-  const respondInput = respondBlock?.input as { reply?: string; end_conversation?: boolean } | undefined;
+  const respondInput = (respondBlock && respondBlock.type === "tool_use" ? respondBlock.input : undefined) as { reply?: string; end_conversation?: boolean } | undefined;
 
   const reply           = respondInput?.reply ?? "I'm sorry, something went wrong. Could you try again?";
   const endConversation = respondInput?.end_conversation === true;

@@ -72,9 +72,9 @@ export function sanitizeQuestions(
 }
 
 export function resolveVarTokens(text: string, variables: PropertyVariable[]): string {
-  return text.replace(/\{\{([a-z][a-z0-9_]*)\}\}/g, (_, key) => {
+  return text.replace(/\{\{([a-z][a-z0-9_]*)(?:\s*([+\-*]\s*\d+(?:\.\d+)?))?\}\}/g, (_, key, math) => {
     const v = variables.find((v) => v.id === key);
-    return v?.label || "(unknown variable)";
+    return (v?.label || key) + (math ? ` ${math.replace(/\s+/g, "").replace(/([+\-*])/, "$1 ")}` : "");
   });
 }
 

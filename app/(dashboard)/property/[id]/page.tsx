@@ -20,7 +20,7 @@ import { ShareLinkModal } from "@/app/components/ShareLinkModal";
 import { RuleProposalModal, type Proposal } from "@/app/components/RuleProposalModal";
 import LandlordFieldsSection from "@/app/components/LandlordFieldsSection";
 import VariablesSection from "@/app/components/VariablesSection";
-import QuestionMentionTextarea from "@/app/components/QuestionMentionTextarea";
+import PropertyAgentChat from "@/app/components/PropertyAgentChat";
 import { generateId } from "@/lib/id-utils";
 import { isConditionValid } from "@/lib/rule-engine";
 import {
@@ -30,7 +30,7 @@ import {
   NAME_FIELD,
 } from "@/lib/landlord-field";
 
-const TABS = ["Details", "Fields", "Questions", "Variables", "Rules", "Links", "AI Behavior", "Test"] as const;
+const TABS = ["Details", "Fields", "Questions", "Variables", "Rules", "Links", "AI Behavior"] as const;
 type Tab = (typeof TABS)[number];
 
 function getFieldDeleteDescription(fields: LandlordField[], questions: Question[], idx: number | null): string {
@@ -61,6 +61,7 @@ export default function PropertySetupPage() {
   const [variables, setVariables] = useState<PropertyVariable[]>([]);
   const [links, setLinks] = useState<PropertyLinks>(DEFAULT_LINKS);
   const [aiInstructions, setAiInstructions] = useState<AiInstructions>(DEFAULT_AI_INSTRUCTIONS);
+  const [agentMemory, setAgentMemory] = useState<string>("");
   const [status, setStatus] = useState<PropertyStatus>("draft");
   const [publishIssues, setPublishIssues] = useState<PublishValidationIssue[]>([]);
   const [externalFocus, setExternalFocus] = useState<{ id: string; target: { questionId?: string; branchId?: string } } | null>(null);
@@ -74,7 +75,6 @@ export default function PropertySetupPage() {
   const [publishedStateStr, setPublishedStateStr] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<Tab>("Details");
-  const [loadingPhase, setLoadingPhase] = useState<null | "questions">(null);
   const [saving, setSaving] = useState(false);
   const [pageLoading, setPageLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -88,32 +88,9 @@ export default function PropertySetupPage() {
   const lastValidFieldsRef = useRef<LandlordField[]>([]);
   const lastValidVariablesRef = useRef<PropertyVariable[]>([]);
 
-  const [questionsPrompt, setQuestionsPrompt] = useState("");
-  const [questionsAiOpen, setQuestionsAiOpen] = useState(false);
-  const [clarifyingQuestions, setClarifyingQuestions] = useState<string[]>([]);
-  const [clarifyingAnswers, setClarifyingAnswers] = useState<string[]>([]);
-  const [isRecording, setIsRecording] = useState(false);
-  const [isTranscribing, setIsTranscribing] = useState(false);
-  const [recordingSeconds, setRecordingSeconds] = useState(0);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [ruleProposal, setRuleProposal] = useState<Proposal | null>(null);
   const [fieldDeleteIndex, setFieldDeleteIndex] = useState<number | null>(null);
   const [varDeleteIndex, setVarDeleteIndex] = useState<number | null>(null);
-
-  // Test tab state
-  type TestOutcome = "qualified" | "rejected" | "review" | "in_progress";
-  type TestResult = {
-    messages: { role: "user" | "assistant"; content: string }[];
-    answers: Record<string, string>;
-    outcome: TestOutcome;
-    violations: string[];
-  };
-  const [testScenario, setTestScenario] = useState("");
-  const [testResult, setTestResult] = useState<TestResult | null>(null);
-  const [testLoading, setTestLoading] = useState(false);
-  const [testSaved, setTestSaved] = useState(false);
 
   const descRef = useRef<HTMLTextAreaElement>(null);
 
@@ -148,6 +125,8 @@ export default function PropertySetupPage() {
       lastValidVariablesRef.current = loadedVars;
       setLinks({ ...DEFAULT_LINKS, ...(p.links as Partial<PropertyLinks>) });
       setAiInstructions(resolveAiInstructions(p.ai_instructions));
+      const loadedMemory = typeof p.agent_memory === "string" ? p.agent_memory : "";
+      setAgentMemory(loadedMemory);
       setSlug(p.slug || id);
 
       lastSavedRef.current = JSON.stringify({
@@ -158,6 +137,7 @@ export default function PropertySetupPage() {
         variables: (p.variables as PropertyVariable[]) ?? [],
         links: { ...DEFAULT_LINKS, ...(p.links as Partial<PropertyLinks>) },
         aiInstructions: resolveAiInstructions(p.ai_instructions),
+        agentMemory: loadedMemory,
       });
       setPublishedStateStr(p.published_state ? JSON.stringify(p.published_state) : null);
       hasLoadedRef.current = true;
@@ -169,9 +149,9 @@ export default function PropertySetupPage() {
   // ── Dirty tracking ──
   useEffect(() => {
     if (pageLoading) return;
-    const current = JSON.stringify({ title, status, description, fields, questions, variables, links, aiInstructions });
+    const current = JSON.stringify({ title, status, description, fields, questions, variables, links, aiInstructions, agentMemory });
     setDirty(current !== lastSavedRef.current);
-  }, [title, status, description, fields, questions, variables, links, aiInstructions, pageLoading, lastSavedRef]);
+  }, [title, status, description, fields, questions, variables, links, aiInstructions, agentMemory, pageLoading, lastSavedRef]);
 
   useEffect(() => {
     function onBeforeUnload(e: BeforeUnloadEvent) {
@@ -226,6 +206,7 @@ export default function PropertySetupPage() {
           variables,
           links,
           ai_instructions: aiInstructions,
+          agent_memory: agentMemory,
           updated_at: new Date().toISOString(),
           ...overrides,
         })
@@ -245,7 +226,7 @@ export default function PropertySetupPage() {
           setTitle(newTitle);
         }
         setStatus(newStatus);
-        lastSavedRef.current = JSON.stringify({ title: newTitle, status: newStatus, description, fields, questions, variables, links, aiInstructions });
+        lastSavedRef.current = JSON.stringify({ title: newTitle, status: newStatus, description, fields, questions, variables, links, aiInstructions, agentMemory });
         setDirty(false);
         if (savedIndicatorTimerRef.current) clearTimeout(savedIndicatorTimerRef.current);
         setShowSaved(true);
@@ -259,7 +240,7 @@ export default function PropertySetupPage() {
         return { error: null };
       }
     },
-    [id, title, status, description, fields, questions, variables, links, aiInstructions, supabase, lastSavedRef],
+    [id, title, status, description, fields, questions, variables, links, aiInstructions, agentMemory, supabase, lastSavedRef],
   );
 
   function cancelAutosaveTimer() {
@@ -277,13 +258,13 @@ export default function PropertySetupPage() {
   }, [save, lastSavedRef]);
 
   serializedStateRef.current = JSON.stringify({
-    title, status, description, fields, questions, variables, links, aiInstructions,
+    title, status, description, fields, questions, variables, links, aiInstructions, agentMemory,
   });
 
   // Debounced autosave (2s after last edit while dirty)
   useEffect(() => {
     if (!hasLoadedRef.current) return;
-    if (pageLoading || loadingPhase !== null) return;
+    if (pageLoading) return;
     if (!dirty) return;
     if (saving) return;
     cancelAutosaveTimer();
@@ -303,8 +284,8 @@ export default function PropertySetupPage() {
     variables,
     links,
     aiInstructions,
+    agentMemory,
     pageLoading,
-    loadingPhase,
     dirty,
     saving,
     save,
@@ -334,6 +315,7 @@ export default function PropertySetupPage() {
             variables: state.variables,
             links: state.links,
             ai_instructions: state.aiInstructions,
+            agent_memory: state.agentMemory,
             updated_at: new Date().toISOString(),
           })
           .eq("id", id)
@@ -373,300 +355,6 @@ export default function PropertySetupPage() {
     }
   }
 
-  // ── Generate questions with prompt ──
-  async function startRecording() {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      audioChunksRef.current = [];
-      recorder.ondataavailable = (e) => { if (e.data.size > 0) audioChunksRef.current.push(e.data); };
-      recorder.start();
-      mediaRecorderRef.current = recorder;
-      setIsRecording(true);
-      setRecordingSeconds(0);
-      let secs = 0;
-      recordingTimerRef.current = setInterval(() => {
-        secs += 1;
-        setRecordingSeconds(secs);
-        if (secs >= 300) stopRecording();
-      }, 1000);
-    } catch {
-      toast.error("Microphone access denied");
-    }
-  }
-
-  async function stopRecording() {
-    const recorder = mediaRecorderRef.current;
-    if (!recorder) return;
-    if (recordingTimerRef.current) { clearInterval(recordingTimerRef.current); recordingTimerRef.current = null; }
-    setIsRecording(false);
-    setIsTranscribing(true);
-    await new Promise<void>((resolve) => {
-      recorder.onstop = () => resolve();
-      if (recorder.state !== "inactive") recorder.stop();
-      else resolve();
-    });
-    recorder.stream.getTracks().forEach((t) => t.stop());
-    mediaRecorderRef.current = null;
-    try {
-      const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
-      const form = new FormData();
-      form.append("file", blob, "recording.webm");
-      const res = await fetch("/api/transcribe", { method: "POST", body: form });
-      if (!res.ok) throw new Error("Transcription failed");
-      const { text } = await res.json() as { text: string };
-      if (text.trim()) setQuestionsPrompt(text.trim());
-    } catch {
-      toast.error("Transcription failed — please try again");
-    } finally {
-      setIsTranscribing(false);
-      setRecordingSeconds(0);
-      audioChunksRef.current = [];
-    }
-  }
-
-  function buildDescription(rawPrompt: string): string {
-    const mentionTexts = [...rawPrompt.matchAll(/@\[([^\]]+)\]/g)]
-      .map((m) => m[1].trim())
-      .filter((t) => t.length > 0);
-    let description = rawPrompt;
-    if (mentionTexts.length > 0) {
-      const mentionedQuestions = mentionTexts.flatMap((text) => {
-        const exact = questions.find((q) => q.text === text);
-        if (exact) return [exact];
-        const lower = text.toLowerCase();
-        return questions.filter((q) => q.text.toLowerCase().includes(lower));
-      });
-      const unique = [...new Map(mentionedQuestions.map((q) => [q.id, q])).values()];
-      if (unique.length > 0) {
-        description += `\n\nREFERENCED QUESTIONS (with full branch structure — modify or extend these as needed):\n${JSON.stringify(unique, null, 2)}`;
-      }
-    }
-    return description;
-  }
-
-  async function runGeneration(description: string): Promise<boolean> {
-    const res = await fetch("/api/generate-property", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        description,
-        existingFields: fields.map((f) => ({ id: f.id, label: f.label, value_kind: f.value_kind, options: f.options })),
-        existingQuestions: questions.map((q) => ({
-          id: q.id,
-          text: q.text,
-          fieldIds: q.fieldIds,
-          branches: q.branches.map((b) => ({ condition: b.condition, outcome: b.outcome, customMessage: b.customMessage })),
-        })),
-        variables,
-        links,
-        aiInstructions,
-      }),
-    });
-    const data = await res.json();
-
-    if (data.ok === false || (!res.ok && data.error)) {
-      toast.error(data.error ?? "Generation failed");
-      return false;
-    }
-
-    const proposedFields: LandlordField[] = data.newFields ?? [];
-    const proposedQuestions: Question[] = data.questions ?? [];
-    const deletedQuestionIds: string[] = data.deletedQuestionIds ?? [];
-
-    if (
-      proposedFields.length === 0 &&
-      proposedQuestions.length === 0 &&
-      deletedQuestionIds.length === 0 &&
-      !data.variables &&
-      !data.links &&
-      !data.aiInstructions
-    ) {
-      toast.info("No new items to add — AI found everything is covered.");
-      return true;
-    }
-
-    setRuleProposal({
-      newFields: proposedFields,
-      proposedQuestions,
-      deletedQuestionIds,
-      variables: data.variables,
-      links: data.links,
-      aiInstructions: data.aiInstructions,
-      notesToUser: data.notesToUser,
-    } as Proposal);
-    return true;
-  }
-
-  async function handleGenerateQuestions(prompt: string) {
-    if (!prompt.trim()) {
-      toast.error("Enter a prompt describing what questions to generate");
-      return;
-    }
-    try {
-      setLoadingPhase("questions");
-      const description = buildDescription(prompt);
-
-      // Step 1: ask the AI whether it needs more context. Fail-soft: any error proceeds to generate.
-      let clarifyQuestions: string[] = [];
-      try {
-        const clarifyRes = await fetch("/api/clarify-prompt", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            description,
-            existingFields: fields.map((f) => ({ id: f.id, label: f.label, value_kind: f.value_kind, options: f.options })),
-            existingQuestions: questions.map((q) => ({
-              id: q.id,
-              text: q.text,
-              fieldIds: q.fieldIds,
-              branches: q.branches.map((b) => ({ condition: b.condition, outcome: b.outcome, customMessage: b.customMessage })),
-            })),
-            variables,
-          }),
-        });
-        if (clarifyRes.ok) {
-          const data = await clarifyRes.json();
-          if (Array.isArray(data.questions)) clarifyQuestions = data.questions;
-        }
-      } catch (err) {
-        console.warn("[clarify-prompt] failed, proceeding to generate", err);
-      }
-
-      if (clarifyQuestions.length > 0) {
-        setClarifyingQuestions(clarifyQuestions);
-        setClarifyingAnswers(new Array(clarifyQuestions.length).fill(""));
-        return;
-      }
-
-      const ok = await runGeneration(description);
-      if (ok) {
-        setQuestionsPrompt("");
-        setQuestionsAiOpen(false);
-      }
-    } catch (err) {
-      console.error("[generateQuestions]", err);
-      toast.error("Generation failed — please try again");
-    } finally {
-      setLoadingPhase(null);
-    }
-  }
-
-  async function submitClarifications(skip: boolean) {
-    try {
-      setLoadingPhase("questions");
-      let description = buildDescription(questionsPrompt);
-      if (!skip) {
-        const qaPairs = clarifyingQuestions
-          .map((q, i) => ({ q, a: clarifyingAnswers[i]?.trim() ?? "" }))
-          .filter((qa) => qa.a.length > 0);
-        if (qaPairs.length > 0) {
-          description += `\n\nAdditional context (clarifying answers):\n${qaPairs.map((qa) => `Q: ${qa.q}\nA: ${qa.a}`).join("\n\n")}`;
-        }
-      }
-      const ok = await runGeneration(description);
-      if (ok) {
-        setClarifyingQuestions([]);
-        setClarifyingAnswers([]);
-        setQuestionsPrompt("");
-        setQuestionsAiOpen(false);
-      }
-    } catch (err) {
-      console.error("[generateQuestions]", err);
-      toast.error("Generation failed — please try again");
-    } finally {
-      setLoadingPhase(null);
-    }
-  }
-
-  // ── Generate specific question with prompt ──
-  async function handleGenerateTargeted(prompt: string, question: Question) {
-    try {
-      const res = await fetch("/api/generate-fields", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          description: `Modify this specific question and its branches to: ${prompt}. \n\nIMPORTANT: Return EXACTLY ONE question in the 'questions' array, which must have the id "${question.id}". Here is the current JSON of the question:\n${JSON.stringify(question, null, 2)}`,
-          existingFields: fields.map((f) => ({ id: f.id, label: f.label, value_kind: f.value_kind, options: f.options })),
-          existingQuestions: [{ id: question.id, text: question.text, fieldIds: question.fieldIds }],
-        }),
-      });
-      const data = await res.json();
-
-      if (data.ok === false) {
-        toast.error(data.error ?? "Generation failed");
-        return {};
-      }
-
-      const proposedFields: LandlordField[] = data.newFields ?? [];
-      const proposedQuestions: Question[] = data.questions ?? [];
-
-      let updatedQ = proposedQuestions.find(q => q.id === question.id) || proposedQuestions[0];
-      if (!updatedQ) {
-        toast.error("AI didn't return an updated question");
-        return {};
-      }
-
-      // Force same ID to ensure we replace the exact targeted question in FlowEditor
-      updatedQ = { ...updatedQ, id: question.id };
-
-      if (proposedFields.length > 0) {
-        setFields(prev => [...prev, ...proposedFields.map(f => ({ ...f, _isNew: true, _clientId: generateId() }) as unknown as LandlordField)]);
-      }
-
-      toast.success("Question updated via AI");
-      return { updatedQuestion: updatedQ };
-    } catch (err) {
-      console.error("[generateTargeted]", err);
-      toast.error("Generation failed — please try again");
-      return {};
-    }
-  }
-
-  async function handleRunTest() {
-    if (!testScenario.trim()) return;
-    setTestLoading(true);
-    setTestResult(null);
-    setTestSaved(false);
-    try {
-      const res = await fetch("/api/test-scenario", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scenario: testScenario, title, description, fields, questions, variables }),
-      });
-      const data = await res.json();
-      if (!res.ok) { toast.error(data.error ?? "Test generation failed"); return; }
-      setTestResult(data);
-    } catch {
-      toast.error("Test generation failed — please try again");
-    } finally {
-      setTestLoading(false);
-    }
-  }
-
-  async function handleSaveTest() {
-    if (!testResult) return;
-    try {
-      const res = await fetch("/api/test-scenario/save", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          propertyId: id,
-          title,
-          scenario: testScenario,
-          outcome: testResult.outcome,
-          answers: testResult.answers,
-          messages: testResult.messages,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) { toast.error(data.error ?? "Save failed"); return; }
-      setTestSaved(true);
-      toast.success("Test session saved");
-    } catch {
-      toast.error("Save failed — please try again");
-    }
-  }
 
   function getAllQuestionTexts(qs: Question[]): string[] {
     const texts: string[] = [];
@@ -681,6 +369,56 @@ export default function PropertySetupPage() {
 
   function applyProposal() {
     if (!ruleProposal) return;
+
+    // Compute the future question tree (post-proposal), then collect what fields/variables
+    // it still references. Field/variable deletion requests are only honored when their
+    // ids do NOT appear in this set.
+    const futureQuestions: Question[] = (() => {
+      const deleteSet = new Set(ruleProposal.deletedQuestionIds);
+      const proposedById = new Map(ruleProposal.proposedQuestions.map((q) => [q.id, q]));
+      const walked = (function walk(qs: Question[]): Question[] {
+        const out: Question[] = [];
+        for (const q of qs) {
+          if (deleteSet.has(q.id)) continue;
+          const replacement = proposedById.get(q.id);
+          if (replacement) {
+            const branches = replacement.branches?.length
+              ? replacement.branches.map((b) => ({ ...b, subQuestions: walk(b.subQuestions ?? []) }))
+              : q.branches.map((b) => ({ ...b, subQuestions: walk(b.subQuestions) }));
+            out.push({ ...q, text: replacement.text, fieldIds: replacement.fieldIds, branches });
+          } else {
+            out.push({ ...q, branches: q.branches.map((b) => ({ ...b, subQuestions: walk(b.subQuestions) })) });
+          }
+        }
+        return out;
+      })(questions);
+      const existingIds = new Set<string>();
+      (function collect(qs: Question[]) { for (const q of qs) { existingIds.add(q.id); for (const b of q.branches) collect(b.subQuestions); } })(questions);
+      for (const pq of ruleProposal.proposedQuestions) {
+        if (!existingIds.has(pq.id) && !deleteSet.has(pq.id)) walked.push({ ...pq, branches: pq.branches ?? [] });
+      }
+      return walked;
+    })();
+
+    const refdFields = new Set<string>();
+    const refdVars = new Set<string>();
+    const VAR_RE = /\{\{([a-z][a-z0-9_]*)/g;
+    (function scan(qs: Question[]) {
+      for (const q of qs) {
+        for (const fid of q.fieldIds) refdFields.add(fid);
+        for (const m of q.text.matchAll(VAR_RE)) refdVars.add(m[1]);
+        for (const b of q.branches) {
+          refdFields.add(b.condition.fieldId);
+          for (const m of String(b.condition.value).matchAll(VAR_RE)) refdVars.add(m[1]);
+          scan(b.subQuestions);
+        }
+      }
+    })(futureQuestions);
+
+    const blockedFieldDeletes = ruleProposal.deletedFieldIds.filter((id) => refdFields.has(id));
+    const blockedVarDeletes = ruleProposal.deletedVariableIds.filter((id) => refdVars.has(id));
+    const safelyDeletedFields = new Set(ruleProposal.deletedFieldIds.filter((id) => !refdFields.has(id)));
+    const safelyDeletedVars = new Set(ruleProposal.deletedVariableIds.filter((id) => !refdVars.has(id)));
 
     // 1. Add new fields — skip any with invalid/duplicate IDs or labels
     if (ruleProposal.newFields.length > 0) {
@@ -697,6 +435,31 @@ export default function PropertySetupPage() {
         });
         return [...prev, ...validNew.map((f) => ({ ...f, _isNew: true, _clientId: generateId() }) as unknown as LandlordField)];
       });
+    }
+
+    // 1b. Field updates — only enum option additions are supported. Merge + dedupe.
+    if (ruleProposal.fieldUpdates && ruleProposal.fieldUpdates.length > 0) {
+      setFields((prev) => {
+        const updatesById = new Map(ruleProposal.fieldUpdates.map((u) => [u.id, u.addOptions]));
+        return prev.map((f) => {
+          const adds = updatesById.get(f.id);
+          if (!adds || f.value_kind !== "enum") return f;
+          const existingLower = new Set((f.options ?? []).map((o) => o.toLowerCase()));
+          const merged = [...(f.options ?? [])];
+          for (const a of adds) {
+            if (!existingLower.has(a.toLowerCase())) {
+              merged.push(a);
+              existingLower.add(a.toLowerCase());
+            }
+          }
+          return { ...f, options: merged };
+        });
+      });
+    }
+
+    // 1c. Field deletions — only those with no remaining references (already filtered above)
+    if (safelyDeletedFields.size > 0) {
+      setFields((prev) => prev.filter((f) => !f.id || !safelyDeletedFields.has(f.id)));
     }
 
     // 2. Delete questions (recursively) -> upsert -> renumber
@@ -739,16 +502,25 @@ export default function PropertySetupPage() {
       });
     }
 
-    // 3. Variables — merge: keep existing referenced ones the AI omitted, upsert the rest
-    if (Array.isArray(ruleProposal.variables)) {
+    // 3. Variables — merge: keep existing referenced ones the AI omitted, upsert the rest, then apply explicit deletions
+    if (Array.isArray(ruleProposal.variables) || safelyDeletedVars.size > 0) {
       setVariables((prev) => {
-        const allTexts = getAllQuestionTexts(questions);
-        const proposalKeys = new Set(ruleProposal.variables!.map((v) => v.id));
-        const protected_ = prev.filter((v) => {
-          if (proposalKeys.has(v.id)) return false;
-          return allTexts.some((t) => t.includes(`{{${v.id}}}`));
-        });
-        return [...protected_, ...ruleProposal.variables!];
+        let next: PropertyVariable[];
+        if (Array.isArray(ruleProposal.variables)) {
+          const allTexts = getAllQuestionTexts(questions);
+          const proposalKeys = new Set(ruleProposal.variables!.map((v) => v.id));
+          const protected_ = prev.filter((v) => {
+            if (proposalKeys.has(v.id)) return false;
+            return allTexts.some((t) => t.includes(`{{${v.id}}}`));
+          });
+          next = [...protected_, ...ruleProposal.variables!];
+        } else {
+          next = [...prev];
+        }
+        if (safelyDeletedVars.size > 0) {
+          next = next.filter((v) => !safelyDeletedVars.has(v.id));
+        }
+        return next;
       });
     }
 
@@ -775,10 +547,22 @@ export default function PropertySetupPage() {
 
     const parts: string[] = [];
     const fc = ruleProposal.newFields.length;
+    const uc = ruleProposal.fieldUpdates?.length ?? 0;
+    const fd = safelyDeletedFields.size;
+    const vd = safelyDeletedVars.size;
     const qc = ruleProposal.proposedQuestions.length + ruleProposal.deletedQuestionIds.length;
     if (fc > 0) parts.push(`${fc} field(s)`);
+    if (uc > 0) parts.push(`${uc} field update(s)`);
+    if (fd > 0) parts.push(`${fd} field deletion(s)`);
+    if (vd > 0) parts.push(`${vd} variable deletion(s)`);
     if (qc > 0) parts.push(`${qc} question(s)`);
     toast.success(`Applied ${parts.join(" + ") || "changes"}`);
+    if (blockedFieldDeletes.length > 0) {
+      toast.warning(`Skipped ${blockedFieldDeletes.length} field deletion(s) — still referenced: ${blockedFieldDeletes.join(", ")}`);
+    }
+    if (blockedVarDeletes.length > 0) {
+      toast.warning(`Skipped ${blockedVarDeletes.length} variable deletion(s) — still referenced: ${blockedVarDeletes.join(", ")}`);
+    }
     setRuleProposal(null);
   }
 
@@ -1222,7 +1006,6 @@ export default function PropertySetupPage() {
                   customVariables={variables}
                   aiInstructions={aiInstructions}
                   onChange={setQuestions}
-                  onGenerateTargeted={handleGenerateTargeted}
                   externalFocus={externalFocus}
                   onCreateField={(label) => {
                     const baseId = label
@@ -1368,19 +1151,7 @@ export default function PropertySetupPage() {
                       <input type="number" min={0} value={aiInstructions.qualifiedFollowUps ?? 3} onChange={(e) => setAiInstructions((prev) => ({ ...prev, qualifiedFollowUps: Math.max(0, parseInt(e.target.value) || 0) }))} className="w-24 rounded-lg border border-foreground/10 bg-white px-3 py-2 text-sm focus:border-teal-700/60 focus:outline-none" />
                     </div>
                   </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-foreground/60">When applicant asks about something not in the description</label>
-                    <div className="flex gap-4 pt-0.5">
-                      <label className="flex items-center gap-2 text-sm text-foreground/70">
-                        <input type="radio" name="unknownInfo" checked={(aiInstructions.unknownInfoBehavior ?? "deflect") === "deflect"} onChange={() => setAiInstructions((prev) => ({ ...prev, unknownInfoBehavior: "deflect" }))} className="accent-teal-700" />
-                        Say &quot;I don&apos;t know, contact landlord&quot;
-                      </label>
-                      <label className="flex items-center gap-2 text-sm text-foreground/70">
-                        <input type="radio" name="unknownInfo" checked={aiInstructions.unknownInfoBehavior === "ignore"} onChange={() => setAiInstructions((prev) => ({ ...prev, unknownInfoBehavior: "ignore" }))} className="accent-teal-700" />
-                        Redirect to screening
-                      </label>
-                    </div>
-                  </div>
+
                 </div>
 
                 {/* Opening greeting — collapsible, rarely changed */}
@@ -1406,257 +1177,15 @@ export default function PropertySetupPage() {
               </div>
             )}
 
-            {/* ── Test Tab ── */}
-            {activeTab === "Test" && (
-              <div className="space-y-6">
-                <div className="flex flex-col gap-1">
-                  <p className="text-sm text-foreground/60">
-                    Describe an applicant scenario and AI will simulate the full screening conversation, extract answers, and evaluate your question branches — so you can verify your setup before sharing.
-                  </p>
-                </div>
-
-                <div className="flex flex-col gap-2">
-                  <label className="text-xs font-medium text-foreground/60">Scenario</label>
-                  <textarea
-                    rows={3}
-                    value={testScenario}
-                    onChange={(e) => { setTestScenario(e.target.value); setTestResult(null); setTestSaved(false); }}
-                    placeholder="e.g. A well-qualified applicant — income $9,000/mo, no pets, moving in June 1, currently employed full-time"
-                    className="w-full resize-none rounded-lg border border-foreground/10 bg-[#f7f9f8] px-3 py-2.5 text-sm placeholder:text-foreground/35 focus:border-teal-700/40 focus:bg-white focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void handleRunTest()}
-                    disabled={!testScenario.trim() || testLoading || fields.length === 0}
-                    className="self-start rounded-lg bg-teal-800 px-5 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
-                  >
-                    {testLoading ? "Generating…" : "Run test"}
-                  </button>
-                  {fields.length === 0 && (
-                    <p className="text-xs text-foreground/40">Add fields to your property before running a test.</p>
-                  )}
-                </div>
-
-                {testResult && (
-                  <div className="flex flex-col gap-5 border-t border-foreground/8 pt-5">
-                    {/* Outcome */}
-                    <div className="flex items-center gap-3">
-                      <span className="text-sm font-medium text-foreground/60">Outcome:</span>
-                      {testResult.outcome === "qualified"   && <span className="rounded-full bg-teal-100 px-3 py-1 text-sm font-semibold text-teal-800">Qualified</span>}
-                      {testResult.outcome === "rejected"    && <span className="rounded-full bg-red-100 px-3 py-1 text-sm font-semibold text-red-700">Rejected</span>}
-                      {testResult.outcome === "review"      && <span className="rounded-full bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-700">Review</span>}
-                      {testResult.outcome === "in_progress" && <span className="rounded-full bg-zinc-100 px-3 py-1 text-sm font-semibold text-zinc-500">Incomplete</span>}
-                      {testResult.violations.filter(Boolean).length > 0 && (
-                        <span className="text-xs text-red-600">{testResult.violations.filter(Boolean)[0]}</span>
-                      )}
-                    </div>
-
-                    {/* Extracted answers */}
-                    {Object.keys(testResult.answers).length > 0 && (
-                      <div className="flex flex-col gap-2">
-                        <p className="text-xs font-semibold uppercase tracking-wider text-foreground/40">Extracted answers</p>
-                        <div className="grid grid-cols-2 gap-x-6 gap-y-1.5">
-                          {Object.entries(testResult.answers).map(([k, v]) => {
-                            const f = fields.find((x) => x.id === k);
-                            return (
-                              <div key={k} className="flex items-baseline gap-2 text-sm">
-                                <span className="shrink-0 text-foreground/50">{f?.label ?? k}:</span>
-                                <span className="truncate font-medium text-foreground/80">{v}</span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Conversation */}
-                    {testResult.messages.length > 0 && (
-                      <div className="flex flex-col gap-2">
-                        <p className="text-xs font-semibold uppercase tracking-wider text-foreground/40">Simulated conversation</p>
-                        <div className="flex flex-col gap-2 rounded-xl border border-foreground/8 bg-[#f7f9f8] p-4 max-h-96 overflow-y-auto">
-                          {testResult.messages.map((m, i) => (
-                            <div key={i} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
-                              <div className={`max-w-[75%] rounded-xl px-3 py-2 text-sm leading-relaxed ${
-                                m.role === "user"
-                                  ? "bg-teal-800 text-white"
-                                  : "bg-white border border-foreground/8 text-foreground/80"
-                              }`}>
-                                {m.content}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Save */}
-                    <button
-                      type="button"
-                      onClick={() => void handleSaveTest()}
-                      disabled={testSaved}
-                      className="self-start rounded-lg border border-foreground/10 px-4 py-2 text-sm text-foreground/60 transition-colors hover:bg-[#f7f9f8] disabled:opacity-40"
-                    >
-                      {testSaved ? "Saved to Applicants ✓" : "Save test session"}
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
           </div>
         </section>
 
-        {/* Global Floating AI button */}
-        <div className="fixed bottom-8 right-8 z-50">
-          {questionsAiOpen ? (
-            <div className="flex w-80 flex-col gap-2 rounded-xl border border-teal-700/20 bg-white p-3 shadow-lg">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-foreground/60">
-                  {clarifyingQuestions.length > 0 ? "A few quick questions" : "Generate with AI"}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuestionsAiOpen(false);
-                    setQuestionsPrompt("");
-                    setClarifyingQuestions([]);
-                    setClarifyingAnswers([]);
-                  }}
-                  aria-label="Close"
-                  className="rounded p-0.5 text-foreground/40 hover:text-foreground/70"
-                >
-                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden>
-                    <path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-                  </svg>
-                </button>
-              </div>
-
-              {clarifyingQuestions.length > 0 ? (
-                <>
-                  <div className="rounded-md border border-foreground/8 bg-foreground/[0.02] px-2 py-1.5 text-xs text-foreground/55 whitespace-pre-wrap">
-                    {questionsPrompt}
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    {clarifyingQuestions.map((q, i) => (
-                      <div key={i} className="flex flex-col gap-1">
-                        <label className="text-xs font-medium text-foreground/75">{q}</label>
-                        <textarea
-                          rows={2}
-                          value={clarifyingAnswers[i] ?? ""}
-                          onChange={(e) => {
-                            const next = [...clarifyingAnswers];
-                            next[i] = e.target.value;
-                            setClarifyingAnswers(next);
-                          }}
-                          placeholder="(optional)"
-                          className="resize-none rounded-md border border-foreground/10 bg-white px-2 py-1 text-xs text-foreground placeholder:text-foreground/40 focus:border-teal-700/60 focus:outline-none focus:ring-1 focus:ring-teal-700/20"
-                        />
-                      </div>
-                    ))}
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => { setClarifyingQuestions([]); setClarifyingAnswers([]); }}
-                      disabled={loadingPhase !== null}
-                      className="text-xs text-foreground/55 hover:text-foreground/80 disabled:opacity-50"
-                    >
-                      ← Edit prompt
-                    </button>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void submitClarifications(true)}
-                        disabled={loadingPhase !== null}
-                        className="text-xs text-foreground/55 hover:text-foreground/80 disabled:opacity-50"
-                      >
-                        Skip
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void submitClarifications(false)}
-                        disabled={loadingPhase !== null}
-                        className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-medium text-white shadow-sm transition-colors hover:bg-teal-800 disabled:opacity-60"
-                      >
-                        {loadingPhase === "questions" ? "Generating…" : "Generate"}
-                      </button>
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <QuestionMentionTextarea
-                    rows={2}
-                    value={questionsPrompt}
-                    onChange={setQuestionsPrompt}
-                    questions={questions}
-                    onKeyDown={(e) => { if (e.key === "Escape") { setQuestionsAiOpen(false); setQuestionsPrompt(""); } }}
-                    placeholder="e.g. Ask about number of occupants, pets, and income. Reject smokers."
-                    autoFocus
-                    disabled={isTranscribing}
-                    className="w-full resize-none rounded-lg border border-foreground/10 bg-[#f7f9f8] px-3 py-2 text-sm text-foreground placeholder:text-foreground/50 focus:border-teal-700/60 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/20 disabled:opacity-50"
-                  />
-                  <div className="flex items-center gap-2">
-                    {/* Mic button */}
-                    <button
-                      type="button"
-                      onClick={() => void (isRecording ? stopRecording() : startRecording())}
-                      disabled={isTranscribing || loadingPhase !== null}
-                      aria-label={isRecording ? "Stop recording" : "Start recording"}
-                      className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-40 ${isRecording ? "bg-red-500 text-white" : "bg-foreground/8 text-foreground/60 hover:bg-foreground/12 hover:text-foreground/80"}`}
-                    >
-                      {isRecording && (
-                        <span className="absolute inset-0 animate-ping rounded-full bg-red-400 opacity-50" />
-                      )}
-                      {isTranscribing ? (
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" className="animate-spin" aria-hidden>
-                          <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="2.5" strokeDasharray="40 20" />
-                        </svg>
-                      ) : (
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden>
-                          <rect x="9" y="2" width="6" height="13" rx="3" fill="currentColor" />
-                          <path d="M5 10a7 7 0 0014 0" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-                          <line x1="12" y1="19" x2="12" y2="23" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-                        </svg>
-                      )}
-                    </button>
-                    {/* Timer */}
-                    {isRecording && (
-                      <span className="font-mono text-xs tabular-nums text-red-500">
-                        {`${Math.floor(recordingSeconds / 60)}:${String(recordingSeconds % 60).padStart(2, "0")}`}
-                        <span className="ml-1 text-red-400/70">/ 5:00</span>
-                      </span>
-                    )}
-                    <div className="ml-auto">
-                      <button
-                        type="button"
-                        onClick={() => void handleGenerateQuestions(questionsPrompt)}
-                        disabled={!questionsPrompt.trim() || loadingPhase !== null || isRecording || isTranscribing}
-                        className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-medium text-white shadow-sm transition-colors hover:bg-teal-800 disabled:opacity-60"
-                      >
-                        {loadingPhase === "questions" ? "Thinking…" : "Generate with AI"}
-                      </button>
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setClarifyingQuestions([]);
-                setClarifyingAnswers([]);
-                setQuestionsAiOpen(true);
-              }}
-              aria-label="Generate with AI"
-              className="flex h-12 w-12 items-center justify-center rounded-full bg-teal-700 text-white shadow-lg transition-transform hover:scale-105 hover:bg-teal-800"
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden>
-                <path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 17l-6.2 4.3 2.4-7.4L2 9.4h7.6L12 2z" fill="currentColor" />
-              </svg>
-            </button>
-          )}
-        </div>
+        <PropertyAgentChat
+          propertyId={id}
+          property={{ title, description, fields, questions, variables, links, aiInstructions, agentMemory }}
+          onProposal={setRuleProposal}
+          onMemoryChange={setAgentMemory}
+        />
 
       </div>
       <RuleProposalModal

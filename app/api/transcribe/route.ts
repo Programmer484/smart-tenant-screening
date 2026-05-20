@@ -1,10 +1,14 @@
 import { NextResponse } from 'next/server';
+import { recordWhisperUsage, resolveLandlordForProperty } from '@/lib/usage-recorder';
 
 export async function POST(req: Request) {
   try {
     const formData = await req.formData();
     const file = formData.get('file') as Blob;
-    
+    const propertyId = (formData.get('propertyId') as string | null) || null;
+    const durationStr = formData.get('duration_seconds') as string | null;
+    const durationSeconds = durationStr ? parseFloat(durationStr) : 0;
+
     if (!file) {
       return NextResponse.json({ error: 'No audio file provided' }, { status: 400 });
     }
@@ -31,6 +35,17 @@ export async function POST(req: Request) {
     if (!response.ok) {
       console.error('OpenAI API error:', data);
       throw new Error(data.error?.message || 'Failed to transcribe');
+    }
+
+    if (propertyId && durationSeconds > 0) {
+      const landlordId = await resolveLandlordForProperty(propertyId);
+      if (landlordId) {
+        void recordWhisperUsage({
+          userId: landlordId,
+          propertyId,
+          audioSeconds: durationSeconds,
+        });
+      }
     }
 
     return NextResponse.json({ text: data.text });

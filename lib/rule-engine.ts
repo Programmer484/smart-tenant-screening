@@ -2,14 +2,14 @@ import type { LandlordField } from "./landlord-field";
 import type { PropertyVariable } from "./property";
 import { resolveVarTokens } from "./condition-utils";
 
-// Matches: {{key}}  or  {{key}} +/- N  or  {{key}} +/- {{key2}}
-const EXPR_RE = /^\{\{([a-z][a-z0-9_]*)\}\}(?:\s*([+-])\s*(?:(\d+)|\{\{([a-z][a-z0-9_]*)\}\}))?$/;
+// Matches: {{key}}  or  {{key}} +/-/* N  or  {{key}} +/-/* {{key2}}
+const EXPR_RE = /^\{\{([a-z][a-z0-9_]*)\}\}(?:\s*([+\-*])\s*(?:(\d+(?:\.\d+)?)|\{\{([a-z][a-z0-9_]*)\}\}))?$/;
 
 /**
  * Resolves a condition value that may be a variable expression.
  * Returns the original string if it isn't an expression or the variable is unknown.
  */
-function resolveExpression(
+export function resolveExpression(
   expr: string,
   variables: PropertyVariable[],
   value_kind: LandlordField["value_kind"],
@@ -24,19 +24,22 @@ function resolveExpression(
   if (offsetKey !== undefined) {
     const offsetVar = variables.find((v) => v.id === offsetKey);
     if (!offsetVar) return variable.value;
-    offsetNum = parseInt(offsetVar.value, 10);
+    offsetNum = parseFloat(offsetVar.value);
     if (isNaN(offsetNum)) return variable.value;
   } else {
-    offsetNum = parseInt(offsetStr, 10);
+    offsetNum = parseFloat(offsetStr);
   }
   if (value_kind === "date") {
     const ts = Date.parse(variable.value);
     if (isNaN(ts)) return variable.value;
+    // multiplication doesn't make sense for dates, so fallback or ignore
+    if (op === "*") return variable.value;
     return new Date(ts + (op === "+" ? 1 : -1) * offsetNum * 86_400_000).toISOString().slice(0, 10);
   }
   if (value_kind === "number") {
     const num = Number(variable.value);
     if (isNaN(num)) return variable.value;
+    if (op === "*") return String(num * offsetNum);
     return String(op === "+" ? num + offsetNum : num - offsetNum);
   }
   return variable.value;

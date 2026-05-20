@@ -12,6 +12,20 @@ export const OPERATORS_BY_KIND: Record<FieldValueKind, readonly string[]> = {
   enum: ["==", "!="],
 };
 
+export const RULE_GENERATION_PROMPT = `
+- Valid operators by field type: number/date: ==,!=,>,>=,<,<=  boolean: ==,!=  text/enum: ==,!=
+
+EXPRESSION SYNTAX (date and number fields only — use instead of hardcoding values):
+  {{key}}        → the variable's current value
+  {{key}} + N   → value plus N (days for dates, numeric offset for numbers)
+  {{key}} - N   → value minus N (days for dates, numeric offset for numbers)
+  {{key}} * N   → value multiplied by N (numbers only)
+Example: { "fieldId": "move_in_date", "operator": "<", "value": "{{availability_date}} - 30" }
+
+VARIABLE TEXT GRAMMAR:
+You can interpolate variables into question text. You may also use math expressions inside the tags! For example, write "Can you move in between {{availability_date}} and {{availability_date + 15}}?" instead of writing "between {{availability_date}} and 15 days after". This produces perfect grammar when the dates are resolved.
+`.trim();
+
 export const OPERATOR_LABELS: Record<string, string> = {
   "==": "equals",
   "!=": "not equals",

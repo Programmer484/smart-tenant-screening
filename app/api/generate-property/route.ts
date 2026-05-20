@@ -6,11 +6,12 @@ import {
   validateLandlordFieldLabel,
   normalizeEnumOptions,
   validateEnumOptions,
+  FIELD_GENERATION_PROMPT,
 } from "@/lib/landlord-field";
-import type { Branch, BranchOutcome, Question } from "@/lib/question";
+import { Branch, BranchOutcome, Question, QUESTION_GENERATION_PROMPT } from "@/lib/question";
 import type { PropertyVariable, PropertyLinks, AiInstructions } from "@/lib/property";
-import { OPERATORS_BY_KIND } from "@/lib/landlord-rule";
-import { callClaude, ClaudeApiError, extractText, stripCodeFences } from "@/lib/anthropic";
+import { OPERATORS_BY_KIND, RULE_GENERATION_PROMPT } from "@/lib/landlord-rule";
+import { callClaude, extractText, stripCodeFences } from "@/lib/anthropic";
 import { sanitizeQuestions } from "@/lib/condition-utils";
 
 const DEFAULT_MAX_FIELDS_PER_QUESTION = 3;
@@ -99,16 +100,31 @@ IMPORTANT GUIDELINES:
 --- FIELDS & QUESTIONS ---
 - A question CAN collect multiple fields, max ${maxFieldsPerQuestion}.
 - Every field ID in "fieldIds" MUST appear in EXISTING FIELDS or in your "newFields" output.
-- When UPDATING an existing question, return its FULL fieldIds list AND all branches (existing plus any changes). When ADDING a new question, use a new id starting with "q_".
-- Include old question ids in "deletedQuestionIds" if replacing/merging them.
-- FLAT SCHEMA: No arrays/objects. Use numbered slots for multiple occupants (occupant_2_name, occupant_3_name). Occupant 1 is the applicant.
-- Branches: outcomes can be "continue", "followups", "reject". Use "reject" branches to encode screening criteria directly on the question. If an outcome is "reject", you CAN optionally include a "customMessage" string explaining why they were rejected (which replaces the default rejection prompt).
-- Branch conditions can reference ANY field in the schema, not just the ones the current question captures. This is intentional.
-- RECAPTURE: If a follow-up question needs to collect an updated value for a field already captured by an earlier question (e.g. confirming a revised move-in date), reuse that field's ID in "fieldIds" and set "recapture": true on the question. This tells the system to re-ask even if the field is already filled. Only set recapture when the question genuinely needs to update a previously collected value.
-- Math Expressions: You can use variables in conditions (e.g. "{{var_id}}"). For dates/numbers, you can add offsets like "{{var_id}} + 15" or "{{var_id}} - 30". DO NOT include words like "days" or "months" — just use the integer.
 
---- VARIABLES ---
-- You can create or modify variables. Keep them flat. Return the full "variables" array if changing it.
+${FIELD_GENERATION_PROMPT}
+
+${QUESTION_GENERATION_PROMPT}
+
+${RULE_GENERATION_PROMPT}
+
+--- FIELD UPDATES (existing enum fields only) ---
+- If the landlord wants to ADD a value to an existing enum field's option list, emit a "fieldUpdates" entry — DO NOT duplicate the field in "newFields".
+- Each entry: { "id": "<existing_field_id>", "addOptions": ["<new option>", ...] }.
+- The field must already exist in EXISTING FIELDS with value_kind="enum". Adding options is additive — existing options are preserved automatically.
+- Skip if the option already exists. Only valid for enum fields right now (no label/kind/id edits — for those, instruct the landlord to edit manually or recreate).
+
+--- DELETIONS (fields / variables) ---
+You CAN request deletions, but only when the deletion leaves the schema referentially clean. The server will silently drop any deletion that would still leave a reference behind, so coordinate your changes carefully:
+- "deletedFieldIds": ids of existing fields to remove.
+- "deletedVariableIds": ids of existing variables to remove.
+
+For a field deletion to take effect, after your proposal is applied there must be NO remaining question whose fieldIds contains the id, AND NO remaining branch condition referencing the id. To make this work you usually need ONE of:
+  (a) Delete every question that captures the field (via "deletedQuestionIds"), OR
+  (b) Update every referencing question via "questions" (same id) so its fieldIds/branches no longer reference the deleted field.
+
+For a variable deletion to take effect, no remaining question text or branch condition value may contain "{{var_id}}". Update or delete the referencing questions in the same proposal.
+
+When unsure whether all references will be cleaned up, prefer asking the landlord rather than emitting a doomed deletion.
 
 --- AI SETTINGS & LINKS ---
 - You can update AI behavior (offTopicLimit, etc) or links (videoUrl, bookingUrl). Only include what needs changing.
@@ -122,6 +138,10 @@ RETURN ONLY A VALID JSON OBJECT:
   "newFields": [
     { "id": "snake_case_id", "label": "Human label", "value_kind": "text|number|boolean|date|enum", "options": ["only", "for", "enum"] }
   ],
+  "fieldUpdates": [
+    { "id": "existing_enum_field_id", "addOptions": ["new_option_label"] }
+  ],
+  "deletedFieldIds": [],
   "questions": [
     { "id": "q_id", "text": "Question?", "fieldIds": ["field_id"], "recapture": false, "branches": [
       { "condition": { "fieldId": "has_pets", "operator": "==", "value": "true" }, "outcome": "reject", "customMessage": "We do not allow pets.", "subQuestions": [] }
@@ -131,6 +151,7 @@ RETURN ONLY A VALID JSON OBJECT:
   "variables": [
     { "id": "min_income", "label": "Minimum Income", "value": "3000", "value_kind": "number" }
   ],
+  "deletedVariableIds": [],
   "links": { "videoUrl": "...", "bookingUrl": "..." },
   "aiInstructions": { "rejectionPrompt": "..." }
 }
@@ -257,15 +278,240 @@ function collectOrphanFieldIds(questions: Question[], known: Set<string>): strin
   return [...out];
 }
 
-async function callClaudeJson(key: string, system: string, user: string): Promise<unknown> {
+async function callClaudeJson(
+  key: string,
+  system: string,
+  user: string,
+  onUsage?: (usage: NonNullable<Awaited<ReturnType<typeof callClaude>>["usage"]>) => void,
+): Promise<unknown> {
   const response = await callClaude(key, { system, messages: [{ role: "user", content: user }], max_tokens: 4096 });
+  if (onUsage && response.usage) onUsage(response.usage);
   const raw = extractText(response);
   const cleaned = stripCodeFences(raw);
   try {
     return JSON.parse(cleaned);
-  } catch (err) {
+  } catch {
     return JSON.parse(repairJson(cleaned));
   }
+}
+
+export type GeneratePropertyInput = {
+  description: string;
+  existingFields: { id: string; label: string; value_kind: string; options?: string[] }[];
+  existingQuestions: ExistingQuestion[];
+  variables: PropertyVariable[];
+  links: PropertyLinks;
+  aiInstructions: Partial<AiInstructions>;
+  /** Called once per internal Claude call with the raw usage object. */
+  onUsage?: (usage: NonNullable<Awaited<ReturnType<typeof callClaude>>["usage"]>) => void;
+};
+
+export type FieldUpdate = {
+  id: string;
+  /** New enum options to add to an existing enum field. Existing options are preserved. */
+  addOptions: string[];
+};
+
+export type GeneratePropertyResult = {
+  notesToUser: string[];
+  newFields: LandlordField[];
+  fieldUpdates: FieldUpdate[];
+  /** Existing fields the AI wants to remove. Honored only if no remaining question/branch references the id. */
+  deletedFieldIds: string[];
+  questions: Question[];
+  deletedQuestionIds: string[];
+  variables?: PropertyVariable[];
+  /** Existing variable ids the AI wants to remove. Honored only if no remaining question text/branch value references {{id}}. */
+  deletedVariableIds: string[];
+  links?: Partial<PropertyLinks>;
+  aiInstructions?: Partial<AiInstructions>;
+};
+
+export async function generatePropertyProposal(
+  key: string,
+  input: GeneratePropertyInput,
+): Promise<GeneratePropertyResult> {
+  const { description, existingFields, existingQuestions, variables, links, aiInstructions, onUsage } = input;
+
+  const system0 = buildSystemPrompt(existingFields, existingQuestions, variables, links, aiInstructions, 3, 0);
+
+  const generationPrompt = `${description}
+
+Return the required JSON schema. Use the "notesToUser" array to summarize what you did in a simple, friendly way.`;
+
+  let parsed0: unknown;
+  try {
+    parsed0 = await callClaudeJson(key, system0, generationPrompt, onUsage);
+  } catch {
+    throw new Error("AI returned invalid JSON");
+  }
+  if (typeof parsed0 !== "object" || !parsed0) {
+    throw new Error("AI response was not an object");
+  }
+
+  const existingEnumFields = new Map<string, { options: string[] }>();
+  for (const f of existingFields) {
+    if (f.value_kind === "enum") {
+      existingEnumFields.set(f.id, { options: Array.isArray(f.options) ? f.options : [] });
+    }
+  }
+
+  const parsePass = (obj: any) => {
+    const notesToUser = Array.isArray(obj.notesToUser) ? obj.notesToUser.filter((x: any) => typeof x === "string") : [];
+    const newFields = Array.isArray(obj.newFields) ? obj.newFields.map(parseGeneratedField).filter(Boolean) as LandlordField[] : [];
+    const questions = Array.isArray(obj.questions) ? obj.questions.map(parseGeneratedQuestion).filter(Boolean) as Question[] : [];
+    const deletedQuestionIds = Array.isArray(obj.deletedQuestionIds) ? obj.deletedQuestionIds : [];
+
+    // Parse fieldUpdates — only enum option additions are supported. Each must target
+    // an existing enum field and the additions must be non-empty strings not already present.
+    const fieldUpdates: FieldUpdate[] = [];
+    if (Array.isArray(obj.fieldUpdates)) {
+      for (const raw of obj.fieldUpdates) {
+        if (typeof raw !== "object" || raw === null) continue;
+        const r = raw as Record<string, unknown>;
+        if (typeof r.id !== "string") continue;
+        const existing = existingEnumFields.get(r.id);
+        if (!existing) {
+          log(`dropped fieldUpdate for unknown enum field: ${r.id}`);
+          continue;
+        }
+        const adds = Array.isArray(r.addOptions) ? r.addOptions : [];
+        const existingLower = new Set(existing.options.map((o) => o.toLowerCase()));
+        const cleaned: string[] = [];
+        const seen = new Set<string>();
+        for (const a of adds) {
+          if (typeof a !== "string") continue;
+          const trimmed = a.trim();
+          if (!trimmed) continue;
+          const lower = trimmed.toLowerCase();
+          if (existingLower.has(lower)) continue;
+          if (seen.has(lower)) continue;
+          seen.add(lower);
+          cleaned.push(trimmed);
+        }
+        if (cleaned.length === 0) continue;
+        fieldUpdates.push({ id: r.id, addOptions: cleaned });
+      }
+    }
+
+    const deletedFieldIds = Array.isArray(obj.deletedFieldIds)
+      ? (obj.deletedFieldIds as unknown[]).filter((x): x is string => typeof x === "string")
+      : [];
+    const deletedVariableIds = Array.isArray(obj.deletedVariableIds)
+      ? (obj.deletedVariableIds as unknown[]).filter((x): x is string => typeof x === "string")
+      : [];
+
+    return { notesToUser, newFields, fieldUpdates, deletedFieldIds, questions, deletedQuestionIds, variables: obj.variables, deletedVariableIds, links: obj.links, aiInstructions: obj.aiInstructions };
+  };
+
+  let result = parsePass(parsed0);
+  const known = knownFieldIdSet(existingFields, result.newFields);
+  const orphans = collectOrphanFieldIds(result.questions, known);
+
+  if (orphans.length > 0) {
+    log("Repairing orphans:", orphans);
+    const repairSystem = buildRepairFieldsPrompt(orphans);
+    const repairContext = `Prompt: ${description}\nQuestions: ${JSON.stringify(result.questions)}`;
+    const parsedRepair: any = await callClaudeJson(key, repairSystem, repairContext, onUsage);
+
+    const repairFields = Array.isArray(parsedRepair?.newFields) ? parsedRepair.newFields.map(parseGeneratedField).filter(Boolean) as LandlordField[] : [];
+
+    const augmentedFields = [...existingFields, ...result.newFields, ...repairFields];
+    const system1 = buildSystemPrompt(augmentedFields, existingQuestions, variables, links, aiInstructions, 3, 1);
+
+    try {
+      const parsed1 = await callClaudeJson(key, system1, generationPrompt, onUsage);
+      const result1 = parsePass(parsed1);
+      const known1 = knownFieldIdSet(augmentedFields, result1.newFields);
+      const orphans1 = collectOrphanFieldIds(result1.questions, known1);
+      if (orphans1.length === 0) {
+        result = result1;
+        result.newFields = [...result.newFields, ...repairFields, ...result1.newFields].filter((v,i,a)=>a.findIndex(t=>(t.id===v.id))===i);
+      }
+    } catch {
+      log("Retry failed, using base with repaired fields");
+      result.newFields = [...result.newFields, ...repairFields];
+    }
+  }
+
+  // Apply the same condition checks the FlowEditor enforces for users
+  const allFields: LandlordField[] = [
+    ...existingFields.map((f) => ({
+      id: f.id,
+      label: f.label,
+      value_kind: f.value_kind as LandlordField["value_kind"],
+      options: f.options,
+    })),
+    ...result.newFields,
+  ];
+  result.questions = sanitizeQuestions(
+    result.questions,
+    allFields,
+    variables,
+    (qid, bid, reason) => log(`dropped branch ${bid} on ${qid}: ${reason}`),
+  );
+
+  // Referential integrity check for field/variable deletions.
+  // Compute what remains AFTER applying the proposal, then drop deletion requests
+  // for ids still referenced. Operates on the flat existingQuestions data the
+  // generator was given; the property page does a second, deeper check at apply time.
+  if (result.deletedFieldIds.length > 0 || result.deletedVariableIds.length > 0) {
+    const deletedQSet = new Set<string>(result.deletedQuestionIds);
+    const proposedQById = new Map(result.questions.map((q) => [q.id, q]));
+
+    // Remaining questions = (existing not deleted, replaced by proposed if same id) + brand-new proposed
+    const remainingTopLevel: Array<{ text: string; fieldIds: string[]; branches: { condition: { fieldId: string; value: string } }[] }> = [];
+    for (const eq of existingQuestions) {
+      if (deletedQSet.has(eq.id)) continue;
+      const replacement = proposedQById.get(eq.id);
+      if (replacement) {
+        remainingTopLevel.push({
+          text: replacement.text,
+          fieldIds: replacement.fieldIds,
+          branches: replacement.branches.map((b) => ({ condition: { fieldId: b.condition.fieldId, value: b.condition.value } })),
+        });
+      } else {
+        remainingTopLevel.push({
+          text: eq.text,
+          fieldIds: eq.fieldIds,
+          branches: (eq.branches ?? []).map((b) => ({ condition: { fieldId: b.condition.fieldId, value: String(b.condition.value) } })),
+        });
+      }
+    }
+    const existingIds = new Set(existingQuestions.map((q) => q.id));
+    for (const pq of result.questions) {
+      if (existingIds.has(pq.id) || deletedQSet.has(pq.id)) continue;
+      remainingTopLevel.push({
+        text: pq.text,
+        fieldIds: pq.fieldIds,
+        branches: pq.branches.map((b) => ({ condition: { fieldId: b.condition.fieldId, value: b.condition.value } })),
+      });
+    }
+
+    // Collect referenced field ids and variable ids
+    const refdFields = new Set<string>();
+    const refdVars = new Set<string>();
+    const VAR_RE = /\{\{([a-z][a-z0-9_]*)/g;
+    for (const q of remainingTopLevel) {
+      for (const fid of q.fieldIds) refdFields.add(fid);
+      for (const m of q.text.matchAll(VAR_RE)) refdVars.add(m[1]);
+      for (const b of q.branches) {
+        refdFields.add(b.condition.fieldId);
+        for (const m of b.condition.value.matchAll(VAR_RE)) refdVars.add(m[1]);
+      }
+    }
+
+    result.deletedFieldIds = result.deletedFieldIds.filter((id) => {
+      if (refdFields.has(id)) { log(`dropped deletedFieldId ${id}: still referenced after proposal`); return false; }
+      return true;
+    });
+    result.deletedVariableIds = result.deletedVariableIds.filter((id) => {
+      if (refdVars.has(id)) { log(`dropped deletedVariableId ${id}: still referenced after proposal`); return false; }
+      return true;
+    });
+  }
+
+  return result;
 }
 
 export async function POST(req: Request) {
@@ -278,89 +524,19 @@ export async function POST(req: Request) {
   const description = String(body.description || "").trim();
   if (!description) return NextResponse.json({ error: "Missing description" }, { status: 400 });
 
-  const existingFields = Array.isArray(body.existingFields) ? body.existingFields : [];
-  const existingQuestions = Array.isArray(body.existingQuestions) ? body.existingQuestions : [];
-  const variables = Array.isArray(body.variables) ? body.variables : [];
-  const links = typeof body.links === "object" ? body.links : {};
-  const AIInstructions = typeof body.aiInstructions === "object" ? body.aiInstructions : {};
-
   try {
-    const system0 = buildSystemPrompt(existingFields, existingQuestions, variables, links, AIInstructions, 3, 0);
-
-    const generationPrompt = `${description}
-
-Return the required JSON schema. Use the "notesToUser" array to summarize what you did in a simple, friendly way.`;
-
-    let parsed0: any;
-    try {
-      parsed0 = await callClaudeJson(key, system0, generationPrompt);
-    } catch {
-      return NextResponse.json({ error: "AI returned invalid JSON" }, { status: 502 });
-    }
-
-    if (typeof parsed0 !== "object" || !parsed0) {
-      return NextResponse.json({ error: "AI response was not an object" }, { status: 502 });
-    }
-
-    const parsePass = (obj: any) => {
-      const notesToUser = Array.isArray(obj.notesToUser) ? obj.notesToUser.filter((x: any) => typeof x === "string") : [];
-      const newFields = Array.isArray(obj.newFields) ? obj.newFields.map(parseGeneratedField).filter(Boolean) as LandlordField[] : [];
-      const questions = Array.isArray(obj.questions) ? obj.questions.map(parseGeneratedQuestion).filter(Boolean) as Question[] : [];
-      const deletedQuestionIds = Array.isArray(obj.deletedQuestionIds) ? obj.deletedQuestionIds : [];
-      return { notesToUser, newFields, questions, deletedQuestionIds, variables: obj.variables, links: obj.links, aiInstructions: obj.aiInstructions };
-    };
-
-    let result = parsePass(parsed0);
-    let known = knownFieldIdSet(existingFields, result.newFields);
-    let orphans = collectOrphanFieldIds(result.questions, known);
-
-    if (orphans.length > 0) {
-      log("Repairing orphans:", orphans);
-      const repairSystem = buildRepairFieldsPrompt(orphans);
-      const repairContext = `Prompt: ${description}\nQuestions: ${JSON.stringify(result.questions)}`;
-      const parsedRepair: any = await callClaudeJson(key, repairSystem, repairContext);
-
-      const repairFields = Array.isArray(parsedRepair?.newFields) ? parsedRepair.newFields.map(parseGeneratedField).filter(Boolean) as LandlordField[] : [];
-
-      const augmentedFields = [...existingFields, ...result.newFields, ...repairFields];
-      const system1 = buildSystemPrompt(augmentedFields, existingQuestions, variables, links, AIInstructions, 3, 1);
-
-      let parsed1: any;
-      try {
-        parsed1 = await callClaudeJson(key, system1, generationPrompt);
-        const result1 = parsePass(parsed1);
-        const known1 = knownFieldIdSet(augmentedFields, result1.newFields);
-        const orphans1 = collectOrphanFieldIds(result1.questions, known1);
-        if (orphans1.length === 0) {
-          result = result1;
-          result.newFields = [...result.newFields, ...repairFields, ...result1.newFields].filter((v,i,a)=>a.findIndex(t=>(t.id===v.id))===i);
-        }
-      } catch (err) {
-        log("Retry failed, using base with repaired fields");
-        result.newFields = [...result.newFields, ...repairFields];
-      }
-    }
-
-    // Apply the same condition checks the FlowEditor enforces for users
-    const allFields: LandlordField[] = [
-      ...existingFields.map((f: any) => ({
-        id: f.id,
-        label: f.label,
-        value_kind: f.value_kind as LandlordField["value_kind"],
-        options: f.options,
-      })),
-      ...result.newFields,
-    ];
-    result.questions = sanitizeQuestions(
-      result.questions,
-      allFields,
-      variables,
-      (qid, bid, reason) => log(`dropped branch ${bid} on ${qid}: ${reason}`),
-    );
-
+    const result = await generatePropertyProposal(key, {
+      description,
+      existingFields: Array.isArray(body.existingFields) ? body.existingFields : [],
+      existingQuestions: Array.isArray(body.existingQuestions) ? body.existingQuestions : [],
+      variables: Array.isArray(body.variables) ? body.variables : [],
+      links: typeof body.links === "object" ? body.links : {},
+      aiInstructions: typeof body.aiInstructions === "object" ? body.aiInstructions : {},
+    });
     return NextResponse.json({ ok: true, ...result });
-
   } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    const msg = err?.message ?? "Generation failed";
+    const status = msg.includes("AI returned invalid JSON") || msg.includes("AI response was not an object") ? 502 : 500;
+    return NextResponse.json({ error: msg }, { status });
   }
 }

@@ -6,7 +6,28 @@ export type BranchCondition = {
 
 export type BranchOutcome = "continue" | "followups" | "reject";
 
+export const QUESTION_GENERATION_PROMPT = `
+QUESTION RULES:
+- Prefer FEWER questions: if new fields are on the SAME TOPIC as an existing question, UPDATE that question (return its original "id", merge new fieldIds, revise text). Only create a NEW question when the topic is clearly separate.
+- When UPDATING an existing question, return its FULL fieldIds list (existing + new) AND all branches (existing plus any changes). When ADDING a new question, use a new id starting with "q_".
+- If a question is being REPLACED or MERGED into another, include the old question's id in "deletedQuestionIds".
+- CONDITIONAL FIELDS: Do NOT combine conditionally relevant fields into a single question. For example, do not ask "How many occupants, and what is your relationship?" in one question. Instead, ask "How many occupants?" first, and use a "followups" branch (if total_occupants > 1) to ask for the relationship. This ensures fields are only collected when strictly applicable.
+- RECAPTURE: If a follow-up question needs to collect an updated value for a field already captured by an earlier question (e.g. confirming a revised move-in date), reuse that field's ID in "fieldIds" and set "recapture": true on the question. This tells the system to re-ask even if the field is already filled. Only set recapture when the question genuinely needs to update a previously collected value.
+
+BRANCH RULES:
+- Each question may have a "branches" array. Add branches ONLY when a specific answer meaningfully changes what happens next.
+- Each branch: { "condition": { "fieldId": "...", "operator": "...", "value": "..." }, "outcome": "...", "subQuestions": [...] }
+- Outcomes:
+    "continue"  — normal flow (rarely needed; omit unless necessary)
+    "followups" — ask sub-questions when condition matches (e.g. collect pet details only if has_pets == true)
+    "reject"    — immediately reject applicant (clear policy violation). If an outcome is "reject", you CAN optionally include a "customMessage" string explaining why they were rejected.
+- subQuestions applies only to "followups". Sub-questions follow the same structure as top-level questions.
+- Most questions need NO branches. Keep branches array empty ([]) unless the answer truly changes routing.
+- Branch conditions can reference ANY field in the schema, not just the ones the current question captures.
+`.trim();
+
 export type Branch = {
+
   id: string;
   condition: BranchCondition;
   outcome: BranchOutcome;
