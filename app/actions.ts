@@ -1,8 +1,23 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/supabase/service";
 import { redirect } from "next/navigation";
 import { NAME_FIELD } from "@/lib/landlord-field";
+
+export async function checkSlugAvailable(slug: string, excludePropertyId?: string): Promise<boolean> {
+  const db = createServiceClient();
+  let query = db.from("properties").select("id").eq("slug", slug);
+  if (excludePropertyId) {
+    query = query.neq("id", excludePropertyId);
+  }
+  const { data, error } = await query.maybeSingle();
+  if (error) {
+    console.error("[checkSlugAvailable]", error);
+    return false; // Assume unavailable on DB error
+  }
+  return !data; // Available if no row is found
+}
 
 export async function createNewProperty(formData: FormData) {
   const title = (formData.get("title") as string) || "New Property";

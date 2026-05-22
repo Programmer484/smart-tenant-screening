@@ -6,6 +6,7 @@ import { recordAnthropicUsage, resolveLandlordForProperty } from "@/lib/usage-re
 import type { LandlordField } from "@/lib/landlord-field";
 import type { Question } from "@/lib/question";
 import type { AiInstructions, PropertyLinks, PropertyVariable } from "@/lib/property";
+import { resolveAiInstructions } from "@/lib/property";
 
 const DEBUG = process.env.NODE_ENV !== "production";
 function log(label: string, data?: unknown) {
@@ -175,15 +176,7 @@ function validateProperty(raw: unknown): Property | null {
     questions: Array.isArray(r.questions) ? (r.questions as Question[]) : [],
     variables: Array.isArray(r.variables) ? (r.variables as PropertyVariable[]) : [],
     links: (r.links as PropertyLinks) ?? { videoUrl: "", bookingUrl: "" },
-    aiInstructions: (r.aiInstructions as AiInstructions) ?? {
-      style: "",
-      examples: [],
-      offTopicLimit: 3,
-      qualifiedFollowUps: 3,
-      rejectionPrompt: "",
-      greetingWithName: "",
-      greetingWithoutName: "",
-    },
+    aiInstructions: resolveAiInstructions(r.aiInstructions as Partial<AiInstructions> | null | undefined),
     agentMemory: typeof r.agentMemory === "string" ? r.agentMemory : "",
   };
 }
@@ -303,7 +296,14 @@ Reply with EXACTLY one token: EDIT or OTHER.`;
     }
 
     const route = extractText(routerRes).trim();
-    const mainModel = route.includes("EDIT") ? SONNET_MODEL : HAIKU_MODEL;
+    
+    let mainModel = HAIKU_MODEL;
+    if (route.includes("EDIT")) {
+      mainModel = SONNET_MODEL; // EDIT always uses at least Sonnet
+    } else {
+      mainModel = property.aiInstructions.auditModel === "high" ? MODEL : SONNET_MODEL;
+    }
+    
     log(`router decided: ${route} -> mainModel: ${mainModel}`);
 
     for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
@@ -367,14 +367,16 @@ Reply with EXACTLY one token: EDIT or OTHER.`;
               variables: property.variables,
               links: property.links,
               aiInstructions: property.aiInstructions,
+              generationModelOverride: property.aiInstructions.generationModel,
               onUsage: (usage) => {
-                pushUsage("generate_property", MODEL, usage);
+                const usedModel = property.aiInstructions.generationModel === "high" ? MODEL : SONNET_MODEL;
+                pushUsage("generate_property", usedModel, usage);
                 if (landlordId) {
                   void recordAnthropicUsage({
                     userId: landlordId,
                     propertyId,
                     source: "generate_property",
-                    model: MODEL,
+                    model: usedModel,
                     usage,
                     metadata: { trigger: "landlord_chat_tool" },
                   });

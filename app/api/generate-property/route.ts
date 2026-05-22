@@ -11,7 +11,7 @@ import {
 import { Branch, BranchOutcome, Question, QUESTION_GENERATION_PROMPT } from "@/lib/question";
 import type { PropertyVariable, PropertyLinks, AiInstructions } from "@/lib/property";
 import { OPERATORS_BY_KIND, RULE_GENERATION_PROMPT } from "@/lib/landlord-rule";
-import { callClaude, extractText, stripCodeFences } from "@/lib/anthropic";
+import { callClaude, extractText, stripCodeFences, MODEL, SONNET_MODEL } from "@/lib/anthropic";
 import { sanitizeQuestions } from "@/lib/condition-utils";
 
 const DEFAULT_MAX_FIELDS_PER_QUESTION = 3;
@@ -282,9 +282,10 @@ async function callClaudeJson(
   key: string,
   system: string,
   user: string,
+  model: string,
   onUsage?: (usage: NonNullable<Awaited<ReturnType<typeof callClaude>>["usage"]>) => void,
 ): Promise<unknown> {
-  const response = await callClaude(key, { system, messages: [{ role: "user", content: user }], max_tokens: 4096 });
+  const response = await callClaude(key, { model, system, messages: [{ role: "user", content: user }], max_tokens: 4096 });
   if (onUsage && response.usage) onUsage(response.usage);
   const raw = extractText(response);
   const cleaned = stripCodeFences(raw);
@@ -302,6 +303,7 @@ export type GeneratePropertyInput = {
   variables: PropertyVariable[];
   links: PropertyLinks;
   aiInstructions: Partial<AiInstructions>;
+  generationModelOverride?: string;
   /** Called once per internal Claude call with the raw usage object. */
   onUsage?: (usage: NonNullable<Awaited<ReturnType<typeof callClaude>>["usage"]>) => void;
 };
@@ -331,8 +333,9 @@ export async function generatePropertyProposal(
   key: string,
   input: GeneratePropertyInput,
 ): Promise<GeneratePropertyResult> {
-  const { description, existingFields, existingQuestions, variables, links, aiInstructions, onUsage } = input;
+  const { description, existingFields, existingQuestions, variables, links, aiInstructions, generationModelOverride, onUsage } = input;
 
+  const usedModel = generationModelOverride === "high" ? MODEL : SONNET_MODEL;
   const system0 = buildSystemPrompt(existingFields, existingQuestions, variables, links, aiInstructions, 3, 0);
 
   const generationPrompt = `${description}
@@ -341,7 +344,7 @@ Return the required JSON schema. Use the "notesToUser" array to summarize what y
 
   let parsed0: unknown;
   try {
-    parsed0 = await callClaudeJson(key, system0, generationPrompt, onUsage);
+    parsed0 = await callClaudeJson(key, system0, generationPrompt, usedModel, onUsage);
   } catch {
     throw new Error("AI returned invalid JSON");
   }
@@ -412,7 +415,7 @@ Return the required JSON schema. Use the "notesToUser" array to summarize what y
     log("Repairing orphans:", orphans);
     const repairSystem = buildRepairFieldsPrompt(orphans);
     const repairContext = `Prompt: ${description}\nQuestions: ${JSON.stringify(result.questions)}`;
-    const parsedRepair: any = await callClaudeJson(key, repairSystem, repairContext, onUsage);
+    const parsedRepair: any = await callClaudeJson(key, repairSystem, repairContext, usedModel, onUsage);
 
     const repairFields = Array.isArray(parsedRepair?.newFields) ? parsedRepair.newFields.map(parseGeneratedField).filter(Boolean) as LandlordField[] : [];
 
@@ -420,7 +423,7 @@ Return the required JSON schema. Use the "notesToUser" array to summarize what y
     const system1 = buildSystemPrompt(augmentedFields, existingQuestions, variables, links, aiInstructions, 3, 1);
 
     try {
-      const parsed1 = await callClaudeJson(key, system1, generationPrompt, onUsage);
+      const parsed1 = await callClaudeJson(key, system1, generationPrompt, usedModel, onUsage);
       const result1 = parsePass(parsed1);
       const known1 = knownFieldIdSet(augmentedFields, result1.newFields);
       const orphans1 = collectOrphanFieldIds(result1.questions, known1);
@@ -532,6 +535,7 @@ export async function POST(req: Request) {
       variables: Array.isArray(body.variables) ? body.variables : [],
       links: typeof body.links === "object" ? body.links : {},
       aiInstructions: typeof body.aiInstructions === "object" ? body.aiInstructions : {},
+      generationModelOverride: body.generationModelOverride,
     });
     return NextResponse.json({ ok: true, ...result });
   } catch (err: any) {

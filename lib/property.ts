@@ -11,6 +11,8 @@ export type PropertyLinks = {
 export const DEFAULT_LINKS: PropertyLinks = { videoUrl: "", bookingUrl: "" };
 
 export type AiExample = { user: string; assistant: string };
+export type AiModelPreference = "normal" | "high";
+
 export type AiInstructions = {
   style: string;
   examples: AiExample[];
@@ -24,6 +26,10 @@ export type AiInstructions = {
   greetingWithName: string;
   /** Custom opening instruction when the applicant's name is unknown */
   greetingWithoutName: string;
+  /** AI effort level for the chat/audit loop. "normal" = Sonnet, "high" = Opus */
+  auditModel?: AiModelPreference;
+  /** AI effort level for property generation. "normal" = Sonnet, "high" = Opus */
+  generationModel?: AiModelPreference;
 };
 
 export const DEFAULT_AI_INSTRUCTIONS: AiInstructions = {
@@ -34,6 +40,8 @@ export const DEFAULT_AI_INSTRUCTIONS: AiInstructions = {
   rejectionPrompt: "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
   greetingWithName: "",
   greetingWithoutName: "",
+  auditModel: "normal",
+  generationModel: "normal",
 };
 
 /** Merge partial/missing settings with defaults */

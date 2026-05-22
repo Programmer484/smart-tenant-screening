@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { toast } from "sonner";
+import { checkSlugAvailable } from "@/app/actions";
 import { createClient } from "@/lib/supabase/client";
 import type { PropertyRecord, PropertyLinks, AiInstructions, PropertyVariable, PropertyStatus } from "@/lib/property";
 import { DEFAULT_AI_INSTRUCTIONS, DEFAULT_LINKS, resolveAiInstructions } from "@/lib/property";
@@ -66,6 +67,11 @@ export default function PropertySetupPage() {
   const [publishIssues, setPublishIssues] = useState<PublishValidationIssue[]>([]);
   const [externalFocus, setExternalFocus] = useState<{ id: string; target: { questionId?: string; branchId?: string } } | null>(null);
   const [slug, setSlug] = useState("");
+  const [editSlugModalOpen, setEditSlugModalOpen] = useState(false);
+  const [editSlugValue, setEditSlugValue] = useState("");
+  const [editSlugPending, setEditSlugPending] = useState(false);
+  const editSlugDialogRef = useRef<HTMLDialogElement>(null);
+  
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [renameModalOpen, setRenameModalOpen] = useState(false);
   const [renameValue, setRenameValue] = useState("");
@@ -183,6 +189,40 @@ export default function PropertySetupPage() {
     setRenamePending(false);
     if (!res?.error) {
       setRenameModalOpen(false);
+    }
+  }
+
+  useEffect(() => {
+    const el = editSlugDialogRef.current;
+    if (!el) return;
+    if (editSlugModalOpen && !el.open) {
+      setEditSlugValue(slug);
+      el.showModal();
+    } else if (!editSlugModalOpen && el.open) {
+      el.close();
+    }
+  }, [editSlugModalOpen, slug]);
+
+  async function handleEditSlugSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const newSlug = editSlugValue.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/(^-|-$)/g, "");
+    if (!newSlug || newSlug === slug) {
+      setEditSlugModalOpen(false);
+      return;
+    }
+    setEditSlugPending(true);
+    const available = await checkSlugAvailable(newSlug, id);
+    if (!available) {
+      toast.error("This link is already taken. Please choose another one.");
+      setEditSlugPending(false);
+      return;
+    }
+    const res = await save({ slug: newSlug });
+    setEditSlugPending(false);
+    if (!res?.error) {
+      setSlug(newSlug);
+      setEditSlugModalOpen(false);
+      toast.success("Sharing link updated");
     }
   }
 
@@ -966,6 +1006,19 @@ export default function PropertySetupPage() {
                     Rename
                   </button>
                 </div>
+                <div className="flex items-center gap-4 w-full rounded-lg border border-foreground/10 bg-[#f7f9f8] px-4 py-2.5">
+                  <div className="flex flex-col flex-1 truncate">
+                    <span className="text-[10px] uppercase font-semibold text-foreground/50 tracking-wider">Share Link</span>
+                    <span className="text-sm text-teal-800 truncate">rentscreen.com/chat/{slug}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditSlugModalOpen(true)}
+                    className="shrink-0 rounded-md border border-black/10 bg-white px-3 py-1 text-xs font-medium text-[#1a2e2a]/70 shadow-sm transition-colors hover:bg-black/5 hover:text-[#1a2e2a]"
+                  >
+                    Edit link
+                  </button>
+                </div>
                 <textarea
                   ref={descRef}
                   placeholder="Describe your property — rent, rules, requirements, pet policy, lease length, etc."
@@ -1185,6 +1238,7 @@ export default function PropertySetupPage() {
           property={{ title, description, fields, questions, variables, links, aiInstructions, agentMemory }}
           onProposal={setRuleProposal}
           onMemoryChange={setAgentMemory}
+          onAiInstructionsChange={setAiInstructions}
         />
 
       </div>
@@ -1267,6 +1321,52 @@ export default function PropertySetupPage() {
               </div>
             </form>
           </div>
+        </div>
+      )}
+
+      {editSlugModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <dialog
+            ref={editSlugDialogRef}
+            className="w-full max-w-sm rounded-xl border border-black/8 bg-white p-0 shadow-xl"
+            onClose={() => setEditSlugModalOpen(false)}
+          >
+            <form onSubmit={handleEditSlugSubmit} className="p-6">
+              <h3 className="text-sm font-semibold text-[#1a2e2a]">Edit Share Link</h3>
+              <p className="mt-2 text-sm text-[#1a2e2a]/60">
+                Customize the URL applicants use to access the screening chat.
+              </p>
+              <div className="mt-4 flex items-center gap-2 rounded-lg border border-black/10 px-3 focus-within:border-teal-700/40 focus-within:ring-2 focus-within:ring-teal-700/20 bg-white">
+                <span className="text-sm text-foreground/40 shrink-0">rentscreen.com/chat/</span>
+                <input
+                  type="text"
+                  value={editSlugValue}
+                  onChange={(e) => setEditSlugValue(e.target.value.toLowerCase().replace(/[^a-z0-9-]+/g, ""))}
+                  placeholder="property-slug"
+                  autoFocus
+                  disabled={editSlugPending}
+                  className="w-full py-2 text-sm focus:outline-none disabled:opacity-60 bg-transparent"
+                />
+              </div>
+              <div className="mt-6 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditSlugModalOpen(false)}
+                  disabled={editSlugPending}
+                  className="rounded-lg border border-black/10 px-4 py-2 text-sm text-[#1a2e2a]/60 transition-colors hover:bg-[#f7f9f8] disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={editSlugPending || !editSlugValue.trim() || editSlugValue.trim() === slug}
+                  className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                >
+                  {editSlugPending ? "Saving..." : "Save"}
+                </button>
+              </div>
+            </form>
+          </dialog>
         </div>
       )}
 

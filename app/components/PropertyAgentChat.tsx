@@ -34,6 +34,7 @@ type Props = {
   property: Property;
   onProposal: (proposal: Proposal) => void;
   onMemoryChange: (next: string) => void;
+  onAiInstructionsChange: (next: AiInstructions) => void;
 };
 
 function getDisplayText(content: string | Block[]): string {
@@ -88,9 +89,9 @@ const MD_COMPONENTS = {
   ),
 };
 
-export default function PropertyAgentChat({ propertyId, property, onProposal, onMemoryChange }: Props) {
+export default function PropertyAgentChat({ propertyId, property, onProposal, onMemoryChange, onAiInstructionsChange }: Props) {
   const [open, setOpen] = useState(false);
-  const [view, setView] = useState<"chat" | "memory">("chat");
+  const [view, setView] = useState<"chat" | "settings">("chat");
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -251,10 +252,10 @@ export default function PropertyAgentChat({ propertyId, property, onProposal, on
               )}
               <button
                 type="button"
-                onClick={() => setView(view === "memory" ? "chat" : "memory")}
-                aria-label={view === "memory" ? "Back to chat" : "Open memory editor"}
-                title={view === "memory" ? "Back to chat" : "Property memory"}
-                className={`rounded p-1 transition-colors ${view === "memory" ? "bg-teal-700/10 text-teal-700" : "text-foreground/40 hover:bg-black/5 hover:text-foreground"}`}
+                onClick={() => setView(view === "settings" ? "chat" : "settings")}
+                aria-label={view === "settings" ? "Back to chat" : "Open settings"}
+                title={view === "settings" ? "Back to chat" : "Agent Settings"}
+                className={`rounded p-1 transition-colors ${view === "settings" ? "bg-teal-700/10 text-teal-700" : "text-foreground/40 hover:bg-black/5 hover:text-foreground"}`}
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden>
                   <path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" stroke="currentColor" strokeWidth="1.8" />
@@ -274,28 +275,69 @@ export default function PropertyAgentChat({ propertyId, property, onProposal, on
             </div>
           </div>
 
-          {view === "memory" ? (
+          {view === "settings" ? (
             <>
-              <div className="flex-1 overflow-y-auto p-4">
-                <p className="mb-2 text-xs text-foreground/55">
-                  Notes the assistant reads on every turn for this property. It can append here when the landlord shares durable facts (e.g. &ldquo;HOA bans pets&rdquo;). Edit or delete freely — changes save automatically.
-                </p>
-                <textarea
-                  value={property.agentMemory}
-                  onChange={(e) => onMemoryChange(e.target.value)}
-                  placeholder="(empty)
+              <div className="flex-1 overflow-y-auto p-4 space-y-6">
+                <div className="space-y-3">
+                  <h4 className="text-sm font-medium text-foreground/80">Property Memory</h4>
+                  <p className="text-xs text-foreground/55">
+                    Notes the assistant reads on every turn for this property. It can append here when you share durable facts.
+                  </p>
+                  <textarea
+                    value={property.agentMemory}
+                    onChange={(e) => onMemoryChange(e.target.value)}
+                    placeholder="(empty)
 e.g. — Building HOA does not allow pets of any kind.
 — Parking is $150/mo extra, not included in rent.
 — Landlord prefers concise question wording."
-                  className="h-[440px] w-full resize-none rounded-lg border border-foreground/10 bg-[#f7f9f8] px-3 py-2 font-mono text-xs leading-relaxed text-foreground placeholder:text-foreground/35 focus:border-teal-700/50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/15"
-                />
+                    className="h-32 w-full resize-none rounded-lg border border-foreground/10 bg-[#f7f9f8] px-3 py-2 font-mono text-xs leading-relaxed text-foreground placeholder:text-foreground/35 focus:border-teal-700/50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/15"
+                  />
+                  <div className="text-[10px] text-foreground/45 text-right">{property.agentMemory.length} chars</div>
+                </div>
+                
+                <div className="space-y-4">
+                  <h4 className="text-sm font-medium text-foreground/80">AI Capabilities</h4>
+                  <div className="space-y-3">
+                    <div className="flex flex-col gap-1">
+                      <label className="text-xs font-semibold text-foreground/75">Auditing & Chat Effort</label>
+                      <select
+                        value={property.aiInstructions.auditModel ?? "normal"}
+                        onChange={(e) => onAiInstructionsChange({ ...property.aiInstructions, auditModel: e.target.value as "normal" | "high" })}
+                        className="rounded-lg border border-foreground/10 bg-white px-3 py-2 text-sm text-foreground focus:border-teal-700/50 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
+                      >
+                        <option value="normal">Normal</option>
+                        <option value="high">High</option>
+                      </select>
+                      <p className="text-[10px] text-foreground/50">
+                        {property.aiInstructions.auditModel === "high" 
+                          ? "Uses Opus: Slower, slightly pricier, but highly capable for deep reasoning." 
+                          : "Uses Sonnet: Fast and cost-effective for general auditing."}
+                      </p>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label className="text-xs font-semibold text-foreground/75">Property Generation Effort</label>
+                      <select
+                        value={property.aiInstructions.generationModel ?? "normal"}
+                        onChange={(e) => onAiInstructionsChange({ ...property.aiInstructions, generationModel: e.target.value as "normal" | "high" })}
+                        className="rounded-lg border border-foreground/10 bg-white px-3 py-2 text-sm text-foreground focus:border-teal-700/50 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
+                      >
+                        <option value="normal">Normal</option>
+                        <option value="high">High</option>
+                      </select>
+                      <p className="text-[10px] text-foreground/50">
+                        {property.aiInstructions.generationModel === "high" 
+                          ? "Uses Opus: Ideal for generating completely new flows and complex logic." 
+                          : "Uses Sonnet: Perfect for standard modifications and quick field edits."}
+                      </p>
+                    </div>
+                  </div>
+                </div>
               </div>
-              <div className="flex items-center justify-between border-t border-black/8 px-4 py-2 text-[11px] text-foreground/45">
-                <span>{property.agentMemory.length} chars · saved with property</span>
+              <div className="flex items-center justify-end border-t border-black/8 px-4 py-2">
                 <button
                   type="button"
                   onClick={() => setView("chat")}
-                  className="rounded px-2 py-1 text-foreground/55 hover:bg-black/5 hover:text-foreground"
+                  className="rounded px-2 py-1 text-[11px] font-medium text-foreground/55 hover:bg-black/5 hover:text-foreground"
                 >
                   ← Back to chat
                 </button>
