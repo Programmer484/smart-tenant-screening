@@ -5,6 +5,14 @@ import { resolveVarTokens } from "./condition-utils";
 // Matches: {{key}}  or  {{key}} +/-/* N  or  {{key}} +/-/* {{key2}}
 const EXPR_RE = /^\{\{([a-z][a-z0-9_]*)\}\}(?:\s*([+\-*])\s*(?:(\d+(?:\.\d+)?)|\{\{([a-z][a-z0-9_]*)\}\}))?$/;
 
+export function extractTokens(expr: string): { fields: string[]; variables: string[] } {
+  const variables = Array.from(expr.matchAll(/\{\{([a-zA-Z_][a-zA-Z0-9_]*)\}\}/g)).map((m) => m[1]);
+  const noVars = expr.replace(/\{\{[a-zA-Z0-9_]+\}\}/g, "");
+  const words = Array.from(noVars.matchAll(/\b([a-zA-Z_][a-zA-Z0-9_]*)\b/g)).map((m) => m[1]);
+  const fields = words.filter((w) => isNaN(Number(w)));
+  return { fields: Array.from(new Set(fields)), variables: Array.from(new Set(variables)) };
+}
+
 /**
  * Resolves a condition value that may be a variable expression.
  * Returns the original string if it isn't an expression or the variable is unknown.
@@ -43,6 +51,51 @@ export function resolveExpression(
     return String(op === "+" ? num + offsetNum : num - offsetNum);
   }
   return variable.value;
+}
+
+export function evaluateExpression(
+  expr: string,
+  fields: LandlordField[],
+  answers: Record<string, string>,
+  variables: PropertyVariable[],
+  value_kind: LandlordField["value_kind"]
+): string | undefined {
+  if (fields.some((f) => f.id === expr)) {
+    return answers[expr];
+  }
+
+  const exactVarMatch = expr.trim().match(/^\{\{([a-zA-Z_][a-zA-Z0-9_]*)\}\}$/);
+  if (exactVarMatch) {
+    const v = variables.find((v) => v.id === exactVarMatch[1]);
+    return v ? v.value : undefined;
+  }
+
+  if (value_kind === "number") {
+    let evalStr = expr;
+    const tokens = extractTokens(expr);
+    for (const v of tokens.variables) {
+      const vari = variables.find((x) => x.id === v);
+      const val = vari ? Number(vari.value) || 0 : 0;
+      evalStr = evalStr.replace(new RegExp(`\\{\\{${v}\\}\\}`, "g"), String(val));
+    }
+    for (const f of tokens.fields) {
+      const val = Number(answers[f]) || 0;
+      evalStr = evalStr.replace(new RegExp(`\\b${f}\\b`, "g"), String(val));
+    }
+
+    if (!/^[0-9+\-*/().\s]+$/.test(evalStr)) {
+      return resolveExpression(expr, variables, value_kind);
+    }
+
+    try {
+      const result = new Function(`return ${evalStr}`)();
+      return String(result);
+    } catch {
+      return resolveExpression(expr, variables, value_kind);
+    }
+  }
+
+  return resolveExpression(expr, variables, value_kind);
 }
 
 /** Evaluates a single rule. Returns true if the applicant PASSES. */
@@ -95,57 +148,65 @@ function satisfies(
 }
 
 
-const OP_PHRASES: Record<string, string> = {
-  "==":  "is equal to",
-  "!=":  "is not equal to",
-  ">":   "is greater than",
-  ">=":  "is at least",
-  "<":   "is less than",
-  "<=":  "is at most",
-};
 
-const DATE_OP_PHRASES: Record<string, string> = {
-  "==":  "is on",
-  "!=":  "is not on",
-  ">":   "is after",
-  ">=":  "is on or after",
-  "<":   "is before",
-  "<=":  "is on or before",
-};
-
-/**
- * A condition is valid when both sides are the same type:
- * if the value references a variable, that variable's type must match the field's type.
- */
 export function isConditionValid(
   condition: { fieldId: string; operator: string; value: string },
   fields: LandlordField[],
   variables: PropertyVariable[] = [],
 ): boolean {
-  const field = fields.find((f) => f.id === condition.fieldId);
-  if (!field) return false;
-  const varKey = condition.value.trim().match(/^\{\{([a-z][a-z0-9_]*)\b/)?.[1];
-  if (varKey) {
-    const variable = variables.find((v) => v.id === varKey);
-    if (variable && variable.value_kind !== field.value_kind) return false;
+  const lhsTokens = extractTokens(condition.fieldId);
+  const rhsTokens = extractTokens(condition.value);
+
+  const referencedFields = [...lhsTokens.fields, ...rhsTokens.fields];
+  const referencedVars = [...lhsTokens.variables, ...rhsTokens.variables];
+
+  let kind: LandlordField["value_kind"] | null = null;
+  for (const f of referencedFields) {
+    const field = fields.find((x) => x.id === f);
+    if (!field) return false;
+    if (!kind) kind = field.value_kind;
+    else if (kind !== field.value_kind) return false;
   }
+
+  for (const v of referencedVars) {
+    const variable = variables.find((x) => x.id === v);
+    if (!variable) return false;
+    if (kind && variable.value_kind !== kind) return false;
+  }
+
   return true;
 }
 
-/** Evaluates a single branch condition against the current answers. Returns false if the field is unanswered. */
 export function evalBranchCondition(
   condition: { fieldId: string; operator: string; value: string },
   fields: LandlordField[],
   answers: Record<string, string>,
   variables: PropertyVariable[] = [],
 ): boolean {
-  const actual = answers[condition.fieldId];
-  if (actual === undefined) return false;
-  const field = fields.find((f) => f.id === condition.fieldId);
-  if (!field) return false;
-  const resolvedValue = variables.length
-    ? resolveExpression(condition.value, variables, field.value_kind)
-    : condition.value;
-  return satisfies(actual, condition.operator, resolvedValue, field.value_kind);
+  const lhsTokens = extractTokens(condition.fieldId);
+  const rhsTokens = extractTokens(condition.value);
+  const allFieldIds = [...lhsTokens.fields, ...rhsTokens.fields];
+
+  let value_kind: LandlordField["value_kind"] = "text";
+  for (const fid of allFieldIds) {
+    const f = fields.find((x) => x.id === fid);
+    if (f) {
+      value_kind = f.value_kind;
+      break;
+    }
+  }
+
+  // If LHS is just a simple field and it's unanswered, default to failing early like we used to.
+  // But if it's a math expression, we evaluate it with 0s.
+  if (lhsTokens.fields.length === 1 && lhsTokens.variables.length === 0 && condition.fieldId === lhsTokens.fields[0]) {
+    if (answers[condition.fieldId] === undefined) return false;
+  }
+
+  const actual = evaluateExpression(condition.fieldId, fields, answers, variables, value_kind);
+  const resolvedValue = evaluateExpression(condition.value, fields, answers, variables, value_kind);
+
+  if (actual === undefined || resolvedValue === undefined) return false;
+
+  return satisfies(actual, condition.operator, resolvedValue, value_kind);
 }
 

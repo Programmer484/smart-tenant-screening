@@ -66,7 +66,21 @@ export async function DELETE(req: Request) {
     return NextResponse.json({ error: "sessionId is required" }, { status: 400 });
   }
 
+  // To prevent IDOR, we must ensure the requester actually owns the session.
+  // We do this by checking if they have the session cookie for the associated property.
+  // First, fetch the session to find its property_id.
   const db = createServiceClient();
+  const { data: session } = await db.from("sessions").select("property_id").eq("id", sessionId).maybeSingle();
+  if (!session || !session.property_id) {
+    return NextResponse.json({ ok: true }); // Already gone or invalid
+  }
+
+  const jar = await cookies();
+  const cookieSid = jar.get(cookieName(session.property_id))?.value;
+  if (cookieSid !== sessionId) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
   await db.from("sessions").delete().eq("id", sessionId);
 
   return NextResponse.json({ ok: true });

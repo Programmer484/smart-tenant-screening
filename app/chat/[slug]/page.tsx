@@ -84,6 +84,7 @@ export default function ChatPage() {
   // Lifecycle state (server-authoritative via session DB)
   const [rejected, setRejected] = useState(false);
   const [completed, setCompleted] = useState(false);
+  const [isQualified, setIsQualified] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -113,13 +114,6 @@ export default function ChatPage() {
     sid: string,
   ) {
     return {
-      title: cfg.title,
-      description: cfg.description,
-      fields: cfg.fields,
-      questions: cfg.questions,
-      links: cfg.links,
-      aiInstructions: cfg.aiInstructions,
-      variables: cfg.variables,
       answers: currentAnswers,
       messages: apiMessages,
       sessionId: sid,
@@ -159,70 +153,59 @@ export default function ChatPage() {
 
   useEffect(() => {
     async function load() {
-      const propRes = await supabase
-        .from("properties")
-        .select("*")
-        .eq("slug", slug)
-        .single();
-
-      if (propRes.error || !propRes.data) {
-        setMessages([{
-          id: "init", role: "assistant",
-          text: "This listing could not be found.",
-        }]);
-        setPageReady(true);
-        return;
-      }
-
-      const p = propRes.data as PropertyRecord;
       let isPreview = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("preview") === "1";
-      
+      let cfg: ChatConfig | null = null;
+      let pId = "";
+
       if (isPreview) {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (!user || user.id !== p.user_id) {
+        // Fetch as owner to see drafts
+        const propRes = await supabase.from("properties").select("*").eq("slug", slug).single();
+        if (propRes.data) {
+          const p = propRes.data as PropertyRecord;
+          const { data: { user } } = await supabase.auth.getUser();
+          if (user && user.id === p.user_id) {
+            cfg = {
+              id: p.id,
+              title: p.title,
+              description: p.description,
+              fields: (p.fields as LandlordField[]) ?? [],
+              questions: (p.questions as Question[]) ?? [],
+              links: { ...DEFAULT_LINKS, ...(p.links as Partial<PropertyLinks>) },
+              aiInstructions: resolveAiInstructions(p.ai_instructions),
+              variables: (p.variables as PropertyVariable[]) ?? [],
+            };
+            pId = p.id;
+          } else {
+            isPreview = false;
+          }
+        } else {
           isPreview = false;
         }
       }
-      
-      if (!isPreview && (p.status ?? "draft") !== "published") {
-        setMessages([{
-          id: "init", role: "assistant",
-          text: "This listing is not accepting applications yet.",
-        }]);
+
+      if (!isPreview) {
+        const res = await fetch(`/api/property/public?slug=${encodeURIComponent(slug)}`);
+        if (!res.ok) {
+          setMessages([{
+            id: "init", role: "assistant",
+            text: res.status === 403 ? "This listing is not accepting applications yet." : "This listing could not be found.",
+          }]);
+          setPageReady(true);
+          return;
+        }
+        cfg = await res.json() as ChatConfig;
+        pId = cfg.id;
+      }
+
+      if (!cfg) {
+        setMessages([{ id: "init", role: "assistant", text: "This listing could not be found." }]);
         setPageReady(true);
         return;
       }
 
-      const sourceData = (!isPreview && p.status === "published" && p.published_state) 
-        ? { ...p, ...p.published_state } 
-        : p;
-
-      const chatFields = (sourceData.fields as LandlordField[]) ?? [];
-      const chatQuestions = (sourceData.questions as Question[]) ?? [];
-      const chatVariables = (sourceData.variables as PropertyVariable[]) ?? [];
-
-      if (validatePublishableProperty({ fields: chatFields, questions: chatQuestions, variables: chatVariables }).length > 0) {
-        setMessages([{
-          id: "init", role: "assistant",
-          text: "This listing is not properly configured. Please contact the property manager.",
-        }]);
-        setPageReady(true);
-        return;
-      }
-
-      const cfg: ChatConfig = {
-        id: p.id,
-        title: sourceData.title,
-        description: sourceData.description,
-        fields: chatFields,
-        questions: chatQuestions,
-        links: { ...DEFAULT_LINKS, ...(sourceData.links as Partial<PropertyLinks>) },
-        aiInstructions: resolveAiInstructions(sourceData.ai_instructions),
-        variables: (sourceData.variables as PropertyVariable[]) ?? [],
-      };
       setConfig(cfg);
 
-      const cn = cookieName(p.id);
+      const cn = cookieName(pId);
       const existing = getCookie(cn);
       const sid = existing && existing.length > 10 ? existing : crypto.randomUUID();
       if (!existing) setCookie(cn, sid);
@@ -237,7 +220,7 @@ export default function ChatPage() {
       }
 
       try {
-        const res = await fetch(`/api/session?propertyId=${encodeURIComponent(p.id)}`);
+        const res = await fetch(`/api/session?propertyId=${encodeURIComponent(pId)}`);
         if (res.ok) {
           const data = (await res.json()) as {
             answers?: Record<string, string>;
@@ -257,7 +240,10 @@ export default function ChatPage() {
             })));
 
           if (data.status === "rejected") setRejected(true);
-          if (data.status === "qualified") {
+          if (data.status === "qualified" || data.status === "completed") {
+            setIsQualified(true);
+          }
+          if (data.status === "completed") {
             setCompleted(true);
           }
           if (!data.messages?.length) {
@@ -353,7 +339,10 @@ export default function ChatPage() {
 
       if (status === "rejected") {
         setRejected(true);
+      } else if (status === "qualified") {
+        setIsQualified(true);
       } else if (status === "completed") {
+        setIsQualified(true);
         setCompleted(true);
       }
 
@@ -395,6 +384,7 @@ export default function ChatPage() {
     setAnswers(initialAnswers);
     setRejected(false);
     setCompleted(false);
+    setIsQualified(false);
     setInput("");
 
     await fetchGreeting(config, newSid, initialAnswers);
@@ -437,9 +427,16 @@ export default function ChatPage() {
             <rect x="7" y="11" width="4" height="3" rx="0.75" fill="currentColor" />
           </svg>
         </div>
-        <h1 className="min-w-0 flex-1 truncate text-sm font-semibold text-[#1a2e2a]">
-          {config?.title || "Rental Application"}
-        </h1>
+        <div className="flex items-center min-w-0 flex-1 gap-2">
+          <h1 className="truncate text-sm font-semibold text-[#1a2e2a]">
+            {config?.title || "Rental Application"}
+          </h1>
+          {isQualified && (
+            <span className="rounded-full border border-teal-200 bg-teal-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-teal-800">
+              Qualified
+            </span>
+          )}
+        </div>
         {/* Overflow menu */}
         <div ref={menuRef} className="relative">
           <button
@@ -572,12 +569,17 @@ export default function ChatPage() {
       >
         {completed ? (
           <div className="mx-auto w-full max-w-xl space-y-3">
-            <div className="flex items-center gap-3 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" className="shrink-0 text-teal-600" aria-hidden>
-                <circle cx="8" cy="8" r="7" stroke="currentColor" strokeWidth="1.4" />
-                <path d="M5 8.5l2 2 4-4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-              <p className="text-sm text-teal-800">Your application is complete. We&apos;ll be in touch!</p>
+            <div className="flex flex-col gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3">
+              <div className="flex items-center gap-3">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" className="shrink-0 text-teal-600" aria-hidden>
+                  <circle cx="8" cy="8" r="7" stroke="currentColor" strokeWidth="1.4" />
+                  <path d="M5 8.5l2 2 4-4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <p className="text-sm font-medium text-teal-800">Your application is complete.</p>
+              </div>
+              <p className="pl-7 text-xs text-teal-700/80">
+                You have reached the limit for follow-up questions. We&apos;ll be in touch!
+              </p>
             </div>
             {hasLinks && (
               <div className="flex flex-wrap gap-2">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { createNewProperty } from "@/app/actions";
@@ -25,8 +25,9 @@ export function NewPropertyButton() {
     try {
       const res = await createNewProperty(fd);
       router.push(`/property/${res.id}`);
-    } catch (err: any) {
-      toast.error(err.message || "Failed to create property. The name might already be taken.");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Failed to create property. The name might already be taken.";
+      toast.error(msg);
       setPending(false);
     }
   }

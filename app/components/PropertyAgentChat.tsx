@@ -299,7 +299,7 @@ e.g. — Building HOA does not allow pets of any kind.
                   <h4 className="text-sm font-medium text-foreground/80">AI Capabilities</h4>
                   <div className="space-y-3">
                     <div className="flex flex-col gap-1">
-                      <label className="text-xs font-semibold text-foreground/75">Auditing & Chat Effort</label>
+                      <label className="text-xs font-semibold text-foreground/75">Property Q&A and Audit Effort</label>
                       <select
                         value={property.aiInstructions.auditModel ?? "normal"}
                         onChange={(e) => onAiInstructionsChange({ ...property.aiInstructions, auditModel: e.target.value as "normal" | "high" })}
@@ -309,13 +309,14 @@ e.g. — Building HOA does not allow pets of any kind.
                         <option value="high">High</option>
                       </select>
                       <p className="text-[10px] text-foreground/50">
+                        Controls the model used when you ask questions about your configuration or request an audit for gaps.
                         {property.aiInstructions.auditModel === "high" 
-                          ? "Uses Opus: Slower, slightly pricier, but highly capable for deep reasoning." 
-                          : "Uses Sonnet: Fast and cost-effective for general auditing."}
+                          ? " (Opus: Deeper analysis, pricier)" 
+                          : " (Sonnet: Fast and cost-effective)"}
                       </p>
                     </div>
                     <div className="flex flex-col gap-1">
-                      <label className="text-xs font-semibold text-foreground/75">Property Generation Effort</label>
+                      <label className="text-xs font-semibold text-foreground/75">Property Editing Effort</label>
                       <select
                         value={property.aiInstructions.generationModel ?? "normal"}
                         onChange={(e) => onAiInstructionsChange({ ...property.aiInstructions, generationModel: e.target.value as "normal" | "high" })}
@@ -325,9 +326,34 @@ e.g. — Building HOA does not allow pets of any kind.
                         <option value="high">High</option>
                       </select>
                       <p className="text-[10px] text-foreground/50">
+                        Controls the model used when you command the AI to add, edit, or delete items in your screening flow.
                         {property.aiInstructions.generationModel === "high" 
-                          ? "Uses Opus: Ideal for generating completely new flows and complex logic." 
-                          : "Uses Sonnet: Perfect for standard modifications and quick field edits."}
+                          ? " (Opus: Excellent for writing complex schemas)" 
+                          : " (Sonnet: Perfect for standard modifications)"}
+                      </p>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label className="text-xs font-semibold text-foreground/75">Tenant Chat Effort</label>
+                      <select
+                        value={property.aiInstructions.tenantChatModel ?? "normal"}
+                        onChange={(e) => onAiInstructionsChange({ ...property.aiInstructions, tenantChatModel: e.target.value as "normal" | "high" })}
+                        className="rounded-lg border border-foreground/10 bg-white px-3 py-2 text-sm text-foreground focus:border-teal-700/50 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
+                      >
+                        <option value="normal">Normal</option>
+                        <option value="high">High</option>
+                      </select>
+                      <p className="text-[10px] text-foreground/50">
+                        Controls the model that talks to the tenant during their screening flow.
+                        {property.aiInstructions.tenantChatModel === "high" 
+                          ? " (Opus: Deeper conversational replies, pricier)" 
+                          : " (Sonnet: Extremely fast and cost-effective)"}
+                      </p>
+                    </div>
+                    
+                    <div className="mt-4 rounded-lg bg-teal-50 p-3 border border-teal-100">
+                      <p className="text-[10px] text-teal-800 leading-relaxed">
+                        <strong className="block mb-1">How routing works:</strong>
+                        General platform questions (&quot;How do I share a link?&quot;) and simple chat (&quot;Hi&quot;) are always routed to our blazing-fast Haiku model for nearly zero cost. The selected effort models above are only invoked when you need actual work done on your property!
                       </p>
                     </div>
                   </div>
@@ -350,7 +376,7 @@ e.g. — Building HOA does not allow pets of any kind.
             {visibleMessages.length === 0 && (
               <div className="space-y-2">
                 <p className="text-sm text-foreground/55">
-                  I can edit your screening flow, audit it for gaps, or answer questions about how RentScreen works.
+                  I can edit your screening flow, audit it for gaps, or answer questions about how Smart Tenant Chat works.
                 </p>
                 {[
                   "Audit my current questions and point out anything missing",

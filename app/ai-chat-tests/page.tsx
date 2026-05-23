@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import Link from "next/link";
 import type { ChatTestCase } from "@/lib/testing/chatTestCases";
 import type { ChatTestResult } from "@/lib/testing/chatRunner";
 
@@ -204,12 +203,7 @@ export default function AiChatTestsPage() {
   return (
     <div className="max-w-7xl mx-auto p-6 space-y-8">
       <div>
-        <div className="flex items-center justify-between">
-          <h1 className="text-3xl font-bold text-gray-900 mb-2">Chat Response Test Harness</h1>
-          <Link href="/ai-question-tests" className="text-sm text-teal-700 hover:underline">
-            → Question generation tests
-          </Link>
-        </div>
+        <h1 className="text-3xl font-bold text-gray-900 mb-2">Chat Response Test Harness</h1>
         <p className="text-gray-600">
           Verifies the tenant-facing chat assistant: outcomes, off-topic handling, multi-field extraction, style enforcement, and question flow. For debugging, not landlord use.
         </p>

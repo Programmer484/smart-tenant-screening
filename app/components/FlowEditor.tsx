@@ -9,6 +9,7 @@ import { OPERATORS_BY_KIND, defaultOperatorForKind, defaultValueForKind } from "
 import type { PropertyVariable } from "@/lib/property";
 import { generateId } from "@/lib/id-utils";
 import { describeCondition, resolveVarTokens } from "@/lib/condition-utils";
+import { extractTokens } from "@/lib/rule-engine";
 import TextareaAutosize from "react-textarea-autosize";
 
 // ─── Navigation types ────────────────────────────────────────────────────────
@@ -167,39 +168,70 @@ const OUTCOME_CFG: Record<BranchOutcome, OutcomeCfg> = {
   reject:    { label: "Reject",         icon: "×", iconCls: "bg-red-50 text-red-600",              activeCls: "bg-red-50 border-red-300 text-red-700" },
 };
 
-// ─── Question chip overlay ────────────────────────────────────────────────────
-// Renders question text with {{key}} tokens replaced by violet chips.
-// Used as an absolute overlay over the input when not focused.
+// ─── Expression overlay & Input ────────────────────────────────────────────────
+// Renders text with {{key}} tokens in violet and field_id tokens in teal.
 
-function QuestionChipOverlay({ text, variables }: { text: string; variables: PropertyVariable[] }) {
-  const parts: { kind: "text" | "var"; content: string; mathStr?: string }[] = [];
+function ExpressionOverlay({ text, variables, fields }: { text: string; variables: PropertyVariable[]; fields?: LandlordField[] }) {
+  const parts: { kind: "text" | "var" | "field"; content: string; label?: string }[] = [];
   let last = 0;
-  const re = /\{\{([a-z][a-z0-9_]*)(?:\s*([+\-*]\s*\d+(?:\.\d+)?))?\}\}/g;
+  const re = /(\{\{([a-zA-Z_][a-zA-Z0-9_]*)\}\})|(\b[a-zA-Z_][a-zA-Z0-9_]*\b)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
-    if (m.index > last) parts.push({ kind: "text", content: text.slice(last, m.index) });
-    const v = variables.find((v) => v.id === m![1]);
-    parts.push({ 
-      kind: "var", 
-      content: v?.label ?? m[1],
-      mathStr: m[2] ? ` ${m[2].replace(/\s+/g, "").replace(/([+\-*])/, "$1 ")}` : ""
-    });
-    last = m.index + m[0].length;
+    const match = m;
+    if (match.index > last) parts.push({ kind: "text", content: text.slice(last, match.index) });
+    if (match[1]) {
+      const v = variables.find((x) => x.id === match[2]);
+      parts.push({ kind: "var", content: match[1], label: v ? v.label : match[2] });
+    } else if (match[3] && fields) {
+      const f = fields.find((x) => x.id === match[3]);
+      if (f) {
+        parts.push({ kind: "field", content: match[3], label: f.label || match[3] });
+      } else {
+        parts.push({ kind: "text", content: match[3] });
+      }
+    } else {
+      parts.push({ kind: "text", content: match[0] });
+    }
+    last = match.index + match[0].length;
   }
   if (last < text.length) parts.push({ kind: "text", content: text.slice(last) });
 
   return (
     <>
-      {parts.map((p, i) =>
-        p.kind === "var" ? (
-          <span key={i} className="inline whitespace-nowrap align-baseline rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-sm font-medium text-violet-700">
-            {p.content}{p.mathStr && <span>{p.mathStr}</span>}
-          </span>
-        ) : (
-          <span key={i} className="text-foreground">{p.content}</span>
-        ),
-      )}
+      {parts.map((p, i) => {
+        if (p.kind === "var") return <span key={i} className="inline whitespace-nowrap align-baseline rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-sm font-medium text-violet-700" title={p.content}>{p.label}</span>;
+        if (p.kind === "field") return <span key={i} className="inline whitespace-nowrap align-baseline rounded border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-sm font-medium text-teal-800" title={p.content}>{p.label}</span>;
+        return <span key={i} className="text-foreground">{p.content}</span>;
+      })}
     </>
+  );
+}
+
+function ExpressionInput({ value, onChange, variables, fields, placeholder = "expression" }: { value: string; onChange: (v: string) => void; variables: PropertyVariable[]; fields: LandlordField[]; placeholder?: string; }) {
+  const [focused, setFocused] = useState(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const tokens = extractTokens(value);
+  const hasTokens = tokens.variables.length > 0 || tokens.fields.length > 0;
+  const showOverlay = hasTokens && !focused;
+
+  return (
+    <div className="relative flex-1 min-w-[140px]">
+      <TextareaAutosize
+        ref={inputRef}
+        minRows={1}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        placeholder={placeholder}
+        className={`w-full resize-none rounded-md border border-foreground/12 bg-white px-2.5 py-1.5 text-sm placeholder:text-foreground/30 focus:border-teal-700/40 focus:outline-none focus:ring-2 focus:ring-teal-700/10 ${showOverlay ? "text-transparent caret-transparent" : "text-foreground"}`}
+      />
+      {showOverlay && (
+        <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-md border border-transparent bg-transparent px-2.5 py-1.5 text-sm break-words whitespace-pre-wrap" aria-hidden>
+          <ExpressionOverlay text={value} variables={variables} fields={fields} />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -217,17 +249,16 @@ function ConditionEditor({
   onChange: (c: { fieldId: string; operator: string; value: string }) => void;
 }) {
   const source = fields.find((f) => f.id === condition.fieldId);
-  const field = source;
-  const ops = source ? (OPERATORS_BY_KIND[source.value_kind] ?? []) : [];
+  const isLhsMath = !source && condition.fieldId.trim() !== "";
+  const effectiveKind = isLhsMath ? "number" : (source?.value_kind ?? "text");
+
+  const ops = OPERATORS_BY_KIND[effectiveKind] ?? [];
   const effectiveOp = ops.includes(condition.operator) ? condition.operator : (ops[0] ?? condition.operator);
-  // Only offer variables whose type matches the field
-  const matchingVars = customVars.filter((v) => v.value_kind === source?.value_kind);
-  // Offset vars are always numeric
+  
+  const matchingVars = customVars.filter((v) => v.value_kind === effectiveKind);
   const numberVars = customVars.filter((v) => v.value_kind === "number");
 
-  const isDropdownValue =
-    source?.value_kind === "boolean" ||
-    (source?.value_kind === "enum" && (field?.options?.length ?? 0) > 0);
+  const isDropdownValue = effectiveKind === "boolean" || (effectiveKind === "enum" && (source?.options?.length ?? 0) > 0);
 
   const EXPR_RE = /^\{\{([a-z][a-z0-9_]*)\}\}(?:\s*([+\-*])\s*(?:(\d+(?:\.\d+)?)|\{\{([a-z][a-z0-9_]*)\}\}))?$/;
   const exprMatch = condition.value.trim().match(EXPR_RE);
@@ -237,12 +268,12 @@ function ConditionEditor({
   const exprOffsetNum = exprMatch?.[3] !== undefined ? parseFloat(exprMatch[3]) : null;
   const exprOffsetVar = exprMatch?.[4] ?? null;
   const hasOffset = exprMatch?.[2] !== undefined;
-  const supportsOffset = source?.value_kind === "date" || source?.value_kind === "number";
+  const supportsOffset = effectiveKind === "date"; // Numbers use ExpressionInput now
   const valueMode: "literal" | "variable" = isExprMode ? "variable" : "literal";
 
   const selectCls = "rounded-md border border-foreground/12 bg-white px-2.5 py-1.5 text-sm text-foreground focus:border-teal-700/40 focus:outline-none focus:ring-2 focus:ring-teal-700/10";
   const smallInputCls = "rounded-md border border-foreground/12 bg-white px-2.5 py-1.5 text-sm text-foreground placeholder:text-foreground/30 focus:border-teal-700/40 focus:outline-none focus:ring-2 focus:ring-teal-700/10";
-  const opLabels: Record<string, string> = source?.value_kind === "date"
+  const opLabels: Record<string, string> = effectiveKind === "date"
     ? { "==": "is on", "!=": "is not on", ">": "is after", ">=": "is on or after", "<": "is before", "<=": "is on or before" }
     : { "==": "equals", "!=": "doesn't equal", ">": "is more than", ">=": "is at least", "<": "is less than", "<=": "is at most" };
 
@@ -250,51 +281,57 @@ function ConditionEditor({
     <div className="flex flex-wrap items-center gap-2">
       <span className="text-sm font-medium text-foreground/40">If</span>
 
-      {/* Field selector */}
-      <select
-        value={condition.fieldId}
-        onChange={(e) => {
-          const s = fields.find((s) => s.id === e.target.value);
-          if (!s) return;
-          onChange({ fieldId: s.id, operator: defaultOperatorForKind(s.value_kind), value: defaultValueForKind(s.value_kind) });
-        }}
-        className={selectCls}
-      >
-        {fields.length === 0 && <option value="">— no linked fields —</option>}
-        {fields.map((s) => (
-          <option key={s.id} value={s.id}>{s.label || s.id}</option>
-        ))}
-      </select>
+      {isLhsMath ? (
+        <div className="flex items-center gap-1">
+          <ExpressionInput value={condition.fieldId} onChange={(v) => onChange({ ...condition, fieldId: v })} variables={customVars} fields={fields} placeholder="math expression" />
+          <button type="button" onClick={() => onChange({ ...condition, fieldId: fields[0]?.id ?? "" })} className="text-[11px] text-foreground/40 hover:text-foreground/70" title="Switch to field dropdown">×</button>
+        </div>
+      ) : (
+        <div className="flex items-center gap-1">
+          <select
+            value={condition.fieldId}
+            onChange={(e) => {
+              const s = fields.find((s) => s.id === e.target.value);
+              if (!s) return;
+              onChange({ fieldId: s.id, operator: defaultOperatorForKind(s.value_kind), value: defaultValueForKind(s.value_kind) });
+            }}
+            className={selectCls}
+          >
+            {fields.length === 0 && <option value="">— no linked fields —</option>}
+            {fields.map((s) => (
+              <option key={s.id} value={s.id}>{s.label || s.id}</option>
+            ))}
+          </select>
+          {source?.value_kind === "number" && (
+            <button type="button" onClick={() => onChange({ ...condition, fieldId: condition.fieldId + " + 0" })} className="rounded bg-foreground/5 px-1.5 py-0.5 text-[10px] font-medium text-foreground/40 hover:bg-foreground/10 hover:text-foreground/70" title="Switch to math expression">ƒx</button>
+          )}
+        </div>
+      )}
 
-      {/* Operator selector */}
-      <select
-        value={effectiveOp}
-        onChange={(e) => onChange({ ...condition, operator: e.target.value })}
-        className={selectCls}
-      >
+      <select value={effectiveOp} onChange={(e) => onChange({ ...condition, operator: e.target.value })} className={selectCls}>
         {ops.map((op) => <option key={op} value={op}>{opLabels[op] ?? op}</option>)}
       </select>
 
-      {/* Value area */}
-      {isDropdownValue ? (
-        field?.value_kind === "boolean" ? (
+      {effectiveKind === "number" ? (
+        <ExpressionInput value={condition.value} onChange={(v) => onChange({ ...condition, value: v })} variables={customVars} fields={fields} placeholder="value or expression" />
+      ) : isDropdownValue ? (
+        effectiveKind === "boolean" ? (
           <select value={condition.value} onChange={(e) => onChange({ ...condition, value: e.target.value })} className={selectCls}>
             <option value="true">Yes</option>
             <option value="false">No</option>
           </select>
         ) : (
           <select value={condition.value} onChange={(e) => onChange({ ...condition, value: e.target.value })} className={selectCls}>
-            {field?.options?.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+            {source?.options?.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
           </select>
         )
       ) : (
         <>
-          {/* Value / Variable toggle — only shown when matching vars exist */}
           {matchingVars.length > 0 && (
             <div className="inline-flex items-center gap-0.5 rounded-full bg-foreground/[0.06] p-0.5 text-[11px]">
               <button
                 type="button"
-                onClick={() => onChange({ ...condition, value: defaultValueForKind(source?.value_kind ?? "text") })}
+                onClick={() => onChange({ ...condition, value: defaultValueForKind(effectiveKind) })}
                 className={`rounded-full px-2.5 py-0.5 transition-all ${valueMode === "literal" ? "bg-white font-medium text-foreground/70 shadow-sm" : "text-foreground/35 hover:text-foreground/55"}`}
               >
                 Value
@@ -310,99 +347,41 @@ function ConditionEditor({
           )}
 
           {valueMode === "variable" ? (
-            /* ── Variable mode ── */
             <>
-              <select
-                value={exprKey}
-                onChange={(e) => onChange({ ...condition, value: `{{${e.target.value}}}` })}
-                className={selectCls}
-              >
+              <select value={exprKey} onChange={(e) => onChange({ ...condition, value: `{{${e.target.value}}}` })} className={selectCls}>
                 {matchingVars.map((v, i) => (
                   <option key={v.id || i} value={v.id}>{v.label}</option>
                 ))}
               </select>
 
-              {/* Offset controls for date / number fields */}
               {supportsOffset && (
                 hasOffset ? (
                   <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const newOp = exprOp === "+" ? "-" : (exprOp === "-" && source?.value_kind === "number" ? "*" : "+");
-                        onChange({
-                          ...condition,
-                          value: exprOffsetVar !== null
-                            ? `{{${exprKey}}} ${newOp} {{${exprOffsetVar}}}`
-                            : `{{${exprKey}}} ${newOp} ${exprOffsetNum ?? 0}`,
-                        });
-                      }}
-                      className="w-7 rounded border border-foreground/15 bg-white py-1 text-center text-sm font-bold text-foreground/60 hover:bg-foreground/5"
-                      title="Toggle operator"
-                    >
-                      {exprOp}
-                    </button>
+                    <button type="button" onClick={() => onChange({ ...condition, value: exprOffsetVar !== null ? `{{${exprKey}}} ${exprOp === "+" ? "-" : "+"} {{${exprOffsetVar}}}` : `{{${exprKey}}} ${exprOp === "+" ? "-" : "+"} ${exprOffsetNum ?? 0}` })} className="w-7 rounded border border-foreground/15 bg-white py-1 text-center text-sm font-bold text-foreground/60 hover:bg-foreground/5">{exprOp}</button>
                     {exprOffsetVar !== null ? (
                       <>
-                        <select
-                          value={exprOffsetVar}
-                          onChange={(e) => onChange({ ...condition, value: `{{${exprKey}}} ${exprOp} {{${e.target.value}}}` })}
-                          className={selectCls}
-                        >
+                        <select value={exprOffsetVar} onChange={(e) => onChange({ ...condition, value: `{{${exprKey}}} ${exprOp} {{${e.target.value}}}` })} className={selectCls}>
                           {numberVars.map((v, i) => <option key={v.id || i} value={v.id}>{v.label}</option>)}
                         </select>
-                        <button
-                          type="button"
-                          onClick={() => onChange({ ...condition, value: `{{${exprKey}}} ${exprOp} 0` })}
-                          className="text-[11px] text-foreground/30 hover:text-foreground/60"
-                          title="Switch to number"
-                        >×</button>
+                        <button type="button" onClick={() => onChange({ ...condition, value: `{{${exprKey}}} ${exprOp} 0` })} className="text-[11px] text-foreground/30 hover:text-foreground/60">×</button>
                       </>
                     ) : (
                       <>
-                        <input
-                          type="number"
-                          step="any"
-                          min={0}
-                          value={exprOffsetNum ?? 0}
-                          onChange={(e) => onChange({ ...condition, value: `{{${exprKey}}} ${exprOp} ${Math.max(0, parseFloat(e.target.value) || 0)}` })}
-                          className={`w-16 ${smallInputCls}`}
-                        />
-                        {source?.value_kind === "date" && <span className="text-[11px] text-foreground/40">days</span>}
-                        {numberVars.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => onChange({ ...condition, value: `{{${exprKey}}} ${exprOp} {{${numberVars[0].id}}}` })}
-                            className="rounded border border-foreground/12 bg-white px-2 py-0.5 text-[11px] text-foreground/45 hover:text-foreground/70"
-                          >
-                            use var
-                          </button>
-                        )}
+                        <input type="number" step="any" min={0} value={exprOffsetNum ?? 0} onChange={(e) => onChange({ ...condition, value: `{{${exprKey}}} ${exprOp} ${Math.max(0, parseFloat(e.target.value) || 0)}` })} className={`w-16 ${smallInputCls}`} />
+                        <span className="text-[11px] text-foreground/40">days</span>
+                        {numberVars.length > 0 && <button type="button" onClick={() => onChange({ ...condition, value: `{{${exprKey}}} ${exprOp} {{${numberVars[0].id}}}` })} className="rounded border border-foreground/12 bg-white px-2 py-0.5 text-[11px] text-foreground/45 hover:text-foreground/70">use var</button>}
                       </>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => onChange({ ...condition, value: `{{${exprKey}}}` })}
-                      className="text-[11px] text-foreground/30 hover:text-red-400"
-                    >
-                      × offset
-                    </button>
+                    <button type="button" onClick={() => onChange({ ...condition, value: `{{${exprKey}}}` })} className="text-[11px] text-foreground/30 hover:text-red-400">× offset</button>
                   </>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => onChange({ ...condition, value: `{{${exprKey}}} + 0` })}
-                    className="rounded border border-dashed border-foreground/20 px-2 py-0.5 text-[11px] text-foreground/40 hover:border-foreground/30 hover:text-foreground/60"
-                  >
-                    ± offset
-                  </button>
+                  <button type="button" onClick={() => onChange({ ...condition, value: `{{${exprKey}}} + 0` })} className="rounded border border-dashed border-foreground/20 px-2 py-0.5 text-[11px] text-foreground/40 hover:border-foreground/30 hover:text-foreground/60">± offset</button>
                 )
               )}
             </>
           ) : (
-            /* ── Literal mode ── */
             <input
-              type={source?.value_kind === "number" ? "number" : source?.value_kind === "date" ? "date" : "text"}
+              type={effectiveKind === "date" ? "date" : "text"}
               value={condition.value}
               onChange={(e) => onChange({ ...condition, value: e.target.value })}
               placeholder="value"
@@ -484,7 +463,7 @@ export default function FlowEditor({
       for (const id of q.fieldIds) set.add(id);
     }
     return set;
-  }, [questions, focusedQuestion?.id]);
+  }, [questions, focusedQuestion]);
 
   // Build ancestor list (all path steps except the last)
   type Ancestor = { question: Question; branch?: Branch; label: string; path: NavPath };
@@ -742,7 +721,7 @@ export default function FlowEditor({
                           className="pointer-events-none absolute inset-0 overflow-hidden rounded-lg border border-transparent bg-[#f7f9f8] px-4 py-3 text-base break-words whitespace-pre-wrap"
                           aria-hidden
                         >
-                          <QuestionChipOverlay text={focusedQuestion.text} variables={customVariables} />
+                          <ExpressionOverlay text={focusedQuestion.text} variables={customVariables} fields={fields} />
                         </div>
                       )}
                     </div>
@@ -949,7 +928,7 @@ export default function FlowEditor({
                                 {sqItem?.label ?? "—"}
                               </span>
                               <span className="flex-1 truncate text-sm text-foreground/80 italic">
-                                {sq.text ? `"${sq.text}"` : <em className="text-foreground/35">"untitled"</em>}
+                                {sq.text ? `"${sq.text}"` : <em className="text-foreground/35">&quot;untitled&quot;</em>}
                               </span>
                               <button
                                 type="button"

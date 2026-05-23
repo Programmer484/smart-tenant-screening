@@ -1,10 +1,8 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useId } from "react";
+import React, { useState, useRef, useId } from "react";
 import {
-  FieldValueKind,
   LandlordField,
-  validateLandlordFieldId,
   validateLandlordFieldLabel,
   validateEnumOptions,
 } from "@/lib/landlord-field";
@@ -16,11 +14,6 @@ import {
   textInputCls,
 } from "@/app/components/field-primitives";
 
-type FieldWithKey = LandlordField & { _key: string };
-
-function emptyField(): FieldWithKey {
-  return { _key: generateId(), id: generateId(), label: "", value_kind: "text" };
-}
 
 function FieldRow({
   field,
@@ -33,15 +26,15 @@ function FieldRow({
   action,
   siblings,
 }: {
-  field: FieldWithKey;
+  field: LandlordField;
   index: number;
   total: number;
-  onChange: (updated: FieldWithKey) => void;
+  onChange: (updated: LandlordField) => void;
   onDelete: () => void;
   onMoveUp: () => void;
   onMoveDown: () => void;
   action?: React.ReactNode;
-  siblings: FieldWithKey[];
+  siblings: LandlordField[];
 }) {
   const uid = useId();
   const [touched, setTouched] = useState(false);
@@ -123,7 +116,7 @@ function FieldRow({
             value={field.value_kind}
             disabled={!!field.permanent}
             onChange={(k) => {
-              const next: FieldWithKey = { ...field, value_kind: k };
+              const next: LandlordField = { ...field, value_kind: k };
               if (k === "enum") {
                 next.options = field.options?.length ? [...field.options] : ["", ""];
               } else {
@@ -198,81 +191,57 @@ export default function LandlordFieldsSection({
   fieldAction?: (field: LandlordField) => React.ReactNode;
   onBeforeDelete?: (field: LandlordField, index: number) => boolean;
 }) {
-  function fingerprint(f: LandlordField[]) {
-    return f.map((x) => x.id).join("\0") + "\0" + f.length;
-  }
-
-  const [rows, setRows] = useState<FieldWithKey[]>(() =>
-    fields.map((f) => ({ ...f, _key: generateId() }))
-  );
-  const sigRef = useRef(fingerprint(fields));
-
-  useEffect(() => {
-    const sig = fingerprint(fields);
-    if (sig !== sigRef.current) {
-      sigRef.current = sig;
-      setRows(fields.map((f) => ({ ...f, _key: generateId() })));
-    }
-  }, [fields]);
-
-  function update(next: FieldWithKey[]) {
-    setRows(next);
-    const plain = next.map(({ _key: _, ...f }) => f);
-    sigRef.current = fingerprint(plain);
-    onChange(plain);
-  }
-
-  function handleChange(index: number, updated: FieldWithKey) {
-    const next = [...rows];
+  function handleChange(index: number, updated: LandlordField) {
+    const next = [...fields];
     next[index] = updated;
-    update(next);
+    onChange(next);
   }
 
   function handleDelete(index: number) {
-    const field = rows[index];
+    const field = fields[index];
     if (field?.permanent) return;
     if (field && onBeforeDelete && !onBeforeDelete(field, index)) return;
-    update(rows.filter((_, i) => i !== index));
+    onChange(fields.filter((_, i) => i !== index));
   }
 
   function handleMoveUp(index: number) {
     if (index === 0) return;
-    if (rows[index - 1]?.permanent) return;
-    const next = [...rows];
+    if (fields[index - 1]?.permanent) return;
+    const next = [...fields];
     [next[index - 1], next[index]] = [next[index], next[index - 1]];
-    update(next);
+    onChange(next);
   }
 
   function handleMoveDown(index: number) {
-    if (index === rows.length - 1) return;
-    const next = [...rows];
+    if (index === fields.length - 1) return;
+    const next = [...fields];
     [next[index], next[index + 1]] = [next[index + 1], next[index]];
-    update(next);
+    onChange(next);
   }
 
   return (
     <section className="flex flex-col gap-3">
-      {rows.length > 0 && (
+      {fields.length > 0 && (
         <div className="flex flex-col gap-3">
-          {rows.map((field, i) => (
+          {fields.map((field, i) => (
             <FieldRow
-              key={field._key}
+              key={field.id}
               field={field}
               index={i}
-              total={rows.length}
+              total={fields.length}
               onChange={(updated) => handleChange(i, updated)}
               onDelete={() => handleDelete(i)}
               onMoveUp={() => handleMoveUp(i)}
               onMoveDown={() => handleMoveDown(i)}
               action={fieldAction && field.id ? fieldAction(field) : undefined}
-              siblings={rows}
+              siblings={fields}
             />
           ))}
         </div>
       )}
       <button
         type="button"
-        onClick={() => update([...rows, emptyField()])}
+        onClick={() => onChange([...fields, { id: generateId(), label: "", value_kind: "text" } as LandlordField])}
         className="self-start rounded-lg border border-dashed border-foreground/20 px-4 py-2 text-sm text-foreground/50 transition-colors hover:border-foreground/40 hover:text-foreground/70"
       >
         + Add field

@@ -44,29 +44,52 @@ export async function callClaude(
   apiKey: string,
   opts: CallOptions,
 ): Promise<AnthropicResponse> {
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "x-api-key": apiKey,
-      "anthropic-version": ANTHROPIC_VERSION,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      model: opts.model ?? MODEL,
-      max_tokens: opts.max_tokens ?? 1024,
-      system: opts.system,
-      messages: opts.messages,
-      ...(opts.tools && { tools: opts.tools }),
-      ...(opts.tool_choice && { tool_choice: opts.tool_choice }),
-    }),
-  });
+  const MAX_RETRIES = 3;
+  const INITIAL_DELAY_MS = 1000;
 
-  if (!res.ok) {
-    const text = await res.text();
-    throw new ClaudeApiError(text || res.statusText, res.status);
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    const res = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "x-api-key": apiKey,
+        "anthropic-version": ANTHROPIC_VERSION,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: opts.model ?? MODEL,
+        max_tokens: opts.max_tokens ?? 1024,
+        system: opts.system,
+        messages: opts.messages,
+        ...(opts.tools && { tools: opts.tools }),
+        ...(opts.tool_choice && { tool_choice: opts.tool_choice }),
+      }),
+    });
+
+    if (!res.ok) {
+      const isRetryable = [429, 500, 502, 503, 504, 529].includes(res.status);
+      if (isRetryable && attempt < MAX_RETRIES) {
+        const delay = INITIAL_DELAY_MS * Math.pow(2, attempt);
+        console.warn(`[Anthropic] HTTP ${res.status} error. Retrying in ${delay}ms...`);
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        continue;
+      }
+
+      const text = await res.text();
+      let errorMsg = text || res.statusText;
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed?.error?.message) {
+          errorMsg = `Anthropic Error: ${parsed.error.message}`;
+        }
+      } catch {
+        // ignore JSON parse errors
+      }
+      throw new ClaudeApiError(errorMsg, res.status);
+    }
+
+    return (await res.json()) as AnthropicResponse;
   }
-
-  return (await res.json()) as AnthropicResponse;
+  throw new Error("Unreachable");
 }
 
 export class ClaudeApiError extends Error {

@@ -13,6 +13,9 @@ import type { PropertyVariable, PropertyLinks, AiInstructions } from "@/lib/prop
 import { OPERATORS_BY_KIND, RULE_GENERATION_PROMPT } from "@/lib/landlord-rule";
 import { callClaude, extractText, stripCodeFences, MODEL, SONNET_MODEL } from "@/lib/anthropic";
 import { sanitizeQuestions } from "@/lib/condition-utils";
+import { enumeratePaths } from "@/lib/testing/treeWalker";
+import { extractTokens } from "@/lib/rule-engine";
+import { createClient } from "@/lib/supabase/server";
 
 const DEFAULT_MAX_FIELDS_PER_QUESTION = 3;
 const DEBUG = process.env.NODE_ENV !== "production";
@@ -499,8 +502,12 @@ Return the required JSON schema. Use the "notesToUser" array to summarize what y
       for (const fid of q.fieldIds) refdFields.add(fid);
       for (const m of q.text.matchAll(VAR_RE)) refdVars.add(m[1]);
       for (const b of q.branches) {
-        refdFields.add(b.condition.fieldId);
-        for (const m of b.condition.value.matchAll(VAR_RE)) refdVars.add(m[1]);
+        const lhsTokens = extractTokens(b.condition.fieldId);
+        const rhsTokens = extractTokens(b.condition.value);
+        for (const f of lhsTokens.fields) refdFields.add(f);
+        for (const f of rhsTokens.fields) refdFields.add(f);
+        for (const v of lhsTokens.variables) refdVars.add(v);
+        for (const v of rhsTokens.variables) refdVars.add(v);
       }
     }
 
@@ -518,6 +525,12 @@ Return the required JSON schema. Use the "notesToUser" array to summarize what y
 }
 
 export async function POST(req: Request) {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   const key = process.env.CLAUDE_API_KEY;
   if (!key) return NextResponse.json({ error: "CLAUDE_API_KEY is not set" }, { status: 500 });
 

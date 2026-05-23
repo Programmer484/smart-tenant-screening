@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { callClaude, extractText, ClaudeApiError } from "@/lib/anthropic";
 import { DOCS_FULL_TEXT } from "@/lib/docs-content";
 
-const SYSTEM_PROMPT = `You are a helpful support assistant for RentScreen, an AI-powered tenant screening platform.
+const SYSTEM_PROMPT = `You are a helpful support assistant for Smart Tenant Chat, an AI-powered tenant screening platform.
 
 Answer the user's questions using only the documentation below. Be concise and direct. If the answer isn't in the docs, say so honestly and suggest they reach out to support.
 

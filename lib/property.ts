@@ -30,6 +30,8 @@ export type AiInstructions = {
   auditModel?: AiModelPreference;
   /** AI effort level for property generation. "normal" = Sonnet, "high" = Opus */
   generationModel?: AiModelPreference;
+  /** AI effort level for the tenant screening chat. "normal" = Sonnet, "high" = Opus */
+  tenantChatModel?: AiModelPreference;
 };
 
 export const DEFAULT_AI_INSTRUCTIONS: AiInstructions = {
@@ -42,6 +44,7 @@ export const DEFAULT_AI_INSTRUCTIONS: AiInstructions = {
   greetingWithoutName: "",
   auditModel: "normal",
   generationModel: "normal",
+  tenantChatModel: "normal",
 };
 
 /** Merge partial/missing settings with defaults */

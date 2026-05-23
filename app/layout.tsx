@@ -19,7 +19,7 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: "RentScreen",
+  title: "Smart Tenant Chat",
   description: "AI-powered tenant screening for landlords",
 };
 

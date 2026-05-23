@@ -22,6 +22,7 @@ import { RuleProposalModal, type Proposal } from "@/app/components/RuleProposalM
 import LandlordFieldsSection from "@/app/components/LandlordFieldsSection";
 import VariablesSection from "@/app/components/VariablesSection";
 import PropertyAgentChat from "@/app/components/PropertyAgentChat";
+import PropertyTestLab from "@/app/components/PropertyTestLab";
 import { generateId } from "@/lib/id-utils";
 import { isConditionValid } from "@/lib/rule-engine";
 import {
@@ -31,8 +32,9 @@ import {
   NAME_FIELD,
 } from "@/lib/landlord-field";
 
-const TABS = ["Details", "Fields", "Questions", "Variables", "Rules", "Links", "AI Behavior"] as const;
-type Tab = (typeof TABS)[number];
+const MAIN_TABS = ["Details", "Questions", "Test"] as const;
+const ADVANCED_TABS = ["Fields", "Variables", "Rules", "Links", "AI Behavior"] as const;
+type Tab = typeof MAIN_TABS[number] | typeof ADVANCED_TABS[number];
 
 function getFieldDeleteDescription(fields: LandlordField[], questions: Question[], idx: number | null): string {
   if (idx === null) return "";
@@ -81,6 +83,8 @@ export default function PropertySetupPage() {
   const [publishedStateStr, setPublishedStateStr] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<Tab>("Details");
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const advancedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [saving, setSaving] = useState(false);
   const [pageLoading, setPageLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -938,12 +942,8 @@ export default function PropertySetupPage() {
         <section className="rounded-xl border border-black/8 bg-white shadow-sm">
           {/* Tab bar */}
           <div className="flex gap-1 border-b border-black/5 px-6 pt-1">
-            {TABS.map((tab) => {
-              const count =
-                tab === "Fields" ? fields.length :
-                tab === "Questions" ? questions.length :
-                tab === "Variables" ? variables.length :
-                0;
+            {MAIN_TABS.map((tab) => {
+              const count = tab === "Questions" ? questions.length : 0;
               return (
                 <button
                   key={tab}
@@ -982,6 +982,69 @@ export default function PropertySetupPage() {
                 </button>
               );
             })}
+
+            <div 
+              className="relative" 
+              onMouseLeave={() => {
+                advancedTimerRef.current = setTimeout(() => setAdvancedOpen(false), 200);
+              }}
+              onMouseEnter={() => {
+                if (advancedTimerRef.current) clearTimeout(advancedTimerRef.current);
+                setAdvancedOpen(true);
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setAdvancedOpen(!advancedOpen)}
+                className={`px-3 py-3 text-sm font-medium transition-colors ${ADVANCED_TABS.includes(activeTab as any) ? "border-b-2 border-teal-700 text-teal-700" : "text-foreground/60 hover:text-foreground/70"}`}
+              >
+                Advanced {ADVANCED_TABS.includes(activeTab as any) && `(${activeTab})`}
+              </button>
+              {advancedOpen && (
+                <div className="absolute top-full left-0 z-50 w-48 mt-1 rounded-xl border border-black/10 bg-white shadow-lg overflow-hidden py-1">
+                  {ADVANCED_TABS.map(tab => {
+                    const count = tab === "Fields" ? fields.length : tab === "Variables" ? variables.length : 0;
+                    return (
+                      <button 
+                        key={tab} 
+                        type="button"
+                        onClick={() => { 
+                          if (tab === activeTab) return;
+                          if (activeTab === "Fields" && fields.some(f => !f.label.trim())) {
+                            const lastValid = lastValidFieldsRef.current;
+                            const validIds = new Set(lastValid.map(f => f.id));
+                            setFields(fields
+                              .filter(f => f.label.trim() || validIds.has(f.id))
+                              .map(f => !f.label.trim() ? (lastValid.find(s => s.id === f.id) ?? f) : f)
+                            );
+                          }
+                          if (activeTab === "Variables" && variables.some(v => !v.label.trim())) {
+                            const lastValid = lastValidVariablesRef.current;
+                            const validIds = new Set(lastValid.map(v => v.id));
+                            setVariables(variables
+                              .filter(v => v.label.trim() || validIds.has(v.id))
+                              .map(v => !v.label.trim() ? (lastValid.find(s => s.id === v.id) ?? v) : v)
+                            );
+                          }
+                          setActiveTab(tab); 
+                          setAdvancedOpen(false); 
+                        }} 
+                        className={`block w-full text-left px-4 py-2 text-sm transition-colors ${activeTab === tab ? "bg-teal-50 text-teal-800 font-semibold" : "text-foreground/70 hover:bg-black/5"}`}
+                      >
+                        <span className="flex items-center justify-between">
+                          <span>{tab}</span>
+                          {count > 0 && (
+                            <span className={`ml-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none ${activeTab === tab ? "bg-teal-200/50 text-teal-800" : "bg-black/5 text-foreground/50"}`}>
+                              {count}
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="p-6">
@@ -1009,7 +1072,7 @@ export default function PropertySetupPage() {
                 <div className="flex items-center gap-4 w-full rounded-lg border border-foreground/10 bg-[#f7f9f8] px-4 py-2.5">
                   <div className="flex flex-col flex-1 truncate">
                     <span className="text-[10px] uppercase font-semibold text-foreground/50 tracking-wider">Share Link</span>
-                    <span className="text-sm text-teal-800 truncate">rentscreen.com/chat/{slug}</span>
+                    <span className="text-sm text-teal-800 truncate">smart-tenant-chat.online/chat/{slug}</span>
                   </div>
                   <button
                     type="button"
@@ -1080,6 +1143,19 @@ export default function PropertySetupPage() {
                   }}
                 />
               </div>
+            )}
+
+            {/* ── Test Tab ── */}
+            {activeTab === "Test" && (
+              <PropertyTestLab
+                propertyId={id}
+                title={title}
+                description={description}
+                fields={fields}
+                questions={questions}
+                variables={variables}
+                aiInstructions={aiInstructions}
+              />
             )}
 
             {/* ── Variables Tab ── */}
@@ -1337,7 +1413,7 @@ export default function PropertySetupPage() {
                 Customize the URL applicants use to access the screening chat.
               </p>
               <div className="mt-4 flex items-center gap-2 rounded-lg border border-black/10 px-3 focus-within:border-teal-700/40 focus-within:ring-2 focus-within:ring-teal-700/20 bg-white">
-                <span className="text-sm text-foreground/40 shrink-0">rentscreen.com/chat/</span>
+                <span className="text-sm text-foreground/40 shrink-0">smart-tenant-chat.online/chat/</span>
                 <input
                   type="text"
                   value={editSlugValue}

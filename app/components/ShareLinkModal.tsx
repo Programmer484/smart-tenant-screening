@@ -15,11 +15,16 @@ export function ShareLinkModal({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState("");
 
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) setName("");
+  }
+
   useEffect(() => {
     const el = dialogRef.current;
     if (!el) return;
     if (open && !el.open) {
-      setName("");
       el.showModal();
     }
     else if (!open && el.open) el.close();
@@ -46,7 +51,7 @@ export function ShareLinkModal({
       <div className="p-6">
         <h3 className="text-sm font-semibold text-[#1a2e2a]">Generate Screening Link</h3>
         <p className="mt-2 text-sm text-[#1a2e2a]/60">
-          Optionally, enter the applicant's name below to personalize their screening experience.
+          Optionally, enter the applicant&apos;s name below to personalize their screening experience.
         </p>
         <div className="mt-4">
           <label className="block text-xs font-medium text-[#1a2e2a]/80 mb-1">

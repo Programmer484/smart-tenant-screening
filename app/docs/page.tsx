@@ -123,7 +123,7 @@ export default function DocsPage() {
                 <rect x="6.25" y="9.5" width="3.5" height="2.5" rx="0.75" fill="currentColor" />
               </svg>
             </div>
-            <span className="text-sm font-semibold text-[#1a2e2a]">RentScreen</span>
+            <span className="text-sm font-semibold text-[#1a2e2a]">Smart Tenant Chat</span>
           </Link>
           <span className="text-sm text-[#1a2e2a]/50">Help &amp; Documentation</span>
         </div>
@@ -212,7 +212,7 @@ export default function DocsPage() {
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
               {messages.length === 0 && (
                 <div className="space-y-2">
-                  <p className="text-sm text-[#1a2e2a]/50">Hi! Ask me anything about RentScreen.</p>
+                  <p className="text-sm text-[#1a2e2a]/50">Hi! Ask me anything about Smart Tenant Chat.</p>
                   {["How do rules work?", "How do I share my screening link?", "What field types can I use?"].map((q) => (
                     <button
                       key={q}

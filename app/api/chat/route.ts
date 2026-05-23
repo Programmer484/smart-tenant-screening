@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import type { LandlordField, FieldValueKind } from "@/lib/landlord-field";
+import type { LandlordField } from "@/lib/landlord-field";
 import type { Question } from "@/lib/question";
 import type { AiInstructions, PropertyLinks, PropertyVariable } from "@/lib/property";
 import { resolveAiInstructions, DEFAULT_LINKS } from "@/lib/property";
 import { createServiceClient } from "@/lib/supabase/service";
-import { evalBranchCondition } from "@/lib/rule-engine";
-import { callClaude, ClaudeApiError, MODEL } from "@/lib/anthropic";
+import { isValidExtraction, walkTree, buildSystemPrompt } from "@/lib/chat-engine";
+import { callClaude, ClaudeApiError, MODEL, SONNET_MODEL } from "@/lib/anthropic";
 import { recordAnthropicUsage, resolveLandlordForProperty } from "@/lib/usage-recorder";
 
 type IncomingMessage = { role: "user" | "assistant"; content: string };
@@ -64,213 +64,7 @@ const RESPOND_TOOL = {
   },
 };
 
-// ─── Value validation ─────────────────────────────────────────────────────────
 
-function isValidExtraction(
-  value: string,
-  kind: FieldValueKind,
-  options?: string[],
-): boolean {
-  switch (kind) {
-    case "number":  return !isNaN(Number(value));
-    case "boolean": return ["true", "false"].includes(value.toLowerCase());
-    case "date":    return !isNaN(Date.parse(value));
-    case "enum":    return (options ?? []).some((o) => o.toLowerCase() === value.toLowerCase());
-    case "text":    return true;
-    default:        return true;
-  }
-}
-
-// ─── Tree walker ──────────────────────────────────────────────────────────────
-
-type WalkResult = {
-  nextQuestion: Question | null;
-  branchOutcome: "reject" | null;
-  triggerBranch?: any;
-};
-
-function walkTree(
-  qs: Question[],
-  fields: LandlordField[],
-  answers: Record<string, string>,
-  variables: PropertyVariable[] = [],
-  completedQIds: Set<string> = new Set(),
-): WalkResult {
-  const sorted = [...qs].sort((a, b) => a.sort_order - b.sort_order);
-
-  for (const q of sorted) {
-    const matchingBranch = q.branches.find((b) =>
-      evalBranchCondition(b.condition, fields, answers, variables),
-    );
-    const outcome = matchingBranch?.outcome ?? "continue";
-
-    if (outcome === "reject") return { nextQuestion: null, branchOutcome: "reject", triggerBranch: matchingBranch };
-
-    if (outcome === "followups" && matchingBranch?.subQuestions.length) {
-      const sub = walkTree(matchingBranch.subQuestions, fields, answers, variables, completedQIds);
-      if (sub.nextQuestion || sub.branchOutcome) return sub;
-    }
-
-    // Recapture questions are treated as unanswered until explicitly completed,
-    // even if their fields were filled by an earlier question.
-    const allFilled = (q.recapture && !completedQIds.has(q.id))
-      ? false
-      : q.fieldIds.every((fid) => answers[fid] !== undefined);
-
-    if (!allFilled) {
-      return { nextQuestion: q, branchOutcome: null };
-    }
-  }
-
-  return { nextQuestion: null, branchOutcome: null };
-}
-
-// ─── Variable interpolation ───────────────────────────────────────────────────
-
-function interpolateVars(text: string, variables: PropertyVariable[]): string {
-  if (!variables.length) return text;
-  return text.replace(/\{\{([^}]+)\}\}/g, (_, expr) => {
-    const m = expr.trim().match(/^([a-z][a-z0-9_]*)(?:\s*([+\-*])\s*(\d+(?:\.\d+)?))?$/);
-    if (!m) return `{{${expr}}}`;
-    const [, key, op, offsetStr] = m;
-    const v = variables.find((x) => x.id === key);
-    if (!v) return `{{${expr}}}`;
-    
-    if (!op) return v.value;
-    
-    const offsetNum = parseFloat(offsetStr);
-    if (v.value_kind === "date") {
-      const ts = Date.parse(v.value);
-      if (isNaN(ts)) return v.value;
-      if (op === "*") return v.value;
-      const d = new Date(ts + (op === "+" ? 1 : -1) * offsetNum * 86_400_000);
-      return d.toISOString().slice(0, 10);
-    }
-    if (v.value_kind === "number") {
-      const num = Number(v.value);
-      if (isNaN(num)) return v.value;
-      if (op === "*") return String(num * offsetNum);
-      return String(op === "+" ? num + offsetNum : num - offsetNum);
-    }
-    
-    return v.value;
-  });
-}
-
-// ─── System prompt ────────────────────────────────────────────────────────────
-
-function buildSystemPrompt(
-  title: string,
-  description: string,
-  fields: LandlordField[],
-  questions: Question[],
-  answers: Record<string, string>,
-  ai: AiInstructions,
-  variables: PropertyVariable[] = [],
-  overrideBranchOutcome?: "reject" | null,
-): string {
-  const walked = walkTree(questions, fields, answers, variables);
-  const nextQuestion = walked.nextQuestion;
-  const branchOutcome = overrideBranchOutcome !== undefined ? overrideBranchOutcome : walked.branchOutcome;
-
-  const fieldSchemaBlock = fields.length > 0
-    ? fields
-        .map((f) => {
-          let line = `  - ${f.id}: ${f.value_kind}`;
-          if (f.label) line += ` ("${f.label}")`;
-          if (f.options?.length) line += `, options: [${f.options.join(", ")}]`;
-          const val = answers[f.id];
-          line += val !== undefined ? ` = "${val}" ✅` : ` = ? ❌`;
-          return line;
-        })
-        .join("\n")
-    : "  None defined.";
-
-  const answeredFields = fields.filter((f) => answers[f.id] !== undefined);
-
-  const questionsBlock = questions.length > 0
-    ? [...questions]
-        .sort((a, b) => a.sort_order - b.sort_order)
-        .map((q, i) => {
-          const allFilled = q.fieldIds.every((fid) => answers[fid] !== undefined);
-          const status = allFilled ? "✅ done" : "❌ pending";
-          return `  ${i + 1}. "${interpolateVars(q.text, variables)}" → fields: [${q.fieldIds.join(", ")}] ${status}`;
-        })
-        .join("\n")
-    : "  None defined.";
-
-  const groundingInstruction =
-    "Only answer property questions using the property description above. If the information is not there, say you don't have that detail and suggest contacting the landlord, then redirect the applicant back to the screening questions. Never invent details.";
-
-  let nextInstruction: string;
-  if (nextQuestion) {
-    const missingFieldIds = nextQuestion.fieldIds.filter((fid) => answers[fid] === undefined);
-    const partiallyAnswered = nextQuestion.fieldIds.some((fid) => answers[fid] !== undefined);
-
-    if (partiallyAnswered && missingFieldIds.length > 0) {
-      const missingList = missingFieldIds
-        .map((fid) => {
-          const f = fields.find((x) => x.id === fid);
-          return f ? `"${f.label || f.id}" (${f.id}, type: ${f.value_kind})` : fid;
-        })
-        .join(", ");
-      nextInstruction = `FOLLOW-UP REQUIRED: The applicant's previous answer didn't cover all fields. Ask a follow-up to collect these missing fields: ${missingList}. Be conversational — don't just list the fields, ask naturally.`;
-    } else {
-      const fieldDetails = missingFieldIds
-        .map((fid) => {
-          const f = fields.find((x) => x.id === fid);
-          return f ? `${f.id} (${f.value_kind})` : fid;
-        })
-        .join(", ");
-      nextInstruction = `NEXT QUESTION: Ask exactly this: "${interpolateVars(nextQuestion.text, variables)}". This question collects fields: [${fieldDetails}].`;
-    }
-  } else if (branchOutcome === "reject") {
-    nextInstruction = "Do not ask any more questions. A rejection message will follow in your instructions below.";
-  } else {
-    nextInstruction =
-      "All screening questions have been collected. Do not ask any more questions. Thank the applicant and let them know their application is complete and will be reviewed.";
-  }
-
-  let prompt = `You are a rental screening assistant for "${title}".
-
-PROPERTY:
-${description}
-
-FIELD SCHEMA (data to collect):
-${fieldSchemaBlock}
-
-INTERVIEW QUESTIONS (ask in this order):
-${questionsBlock}
-
-STATUS: ${answeredFields.length}/${fields.length} fields collected.`;
-
-  if (ai.style) {
-    prompt += `\n\nSTYLE (follow these instructions closely):\n${ai.style}`;
-  }
-
-  if (ai.examples?.length) {
-    const pairs = ai.examples
-      .filter((e) => e.user.trim() && e.assistant.trim())
-      .map((e) => `Tenant: "${e.user}"\nYou: "${e.assistant}"`)
-      .join("\n\n");
-    if (pairs) {
-      prompt += `\n\nEXAMPLES (match this tone and style):\n${pairs}`;
-    }
-  }
-
-  prompt += `\n\nINSTRUCTIONS:
-- ${groundingInstruction}
-- Extract screening values from each message into the FIELD SCHEMA. Values: plain strings, numbers like "3500", booleans as "true"/"false".
-- ${nextInstruction}
-- NEVER invent new fields or ask about topics not in the FIELD SCHEMA.
-- NEVER deviate from the INTERVIEW QUESTIONS order, EXCEPT to follow up on missing fields from a previous question.`;
-
-  if (ai.style) {
-    prompt += `\n- CRITICAL STYLE ENFORCEMENT: You must adopt the following persona/style explicitly: "${ai.style.trim()}". Tone, formatting, and especially length constraints must be followed strictly on every single message.`;
-  }
-
-  return prompt;
-}
 
 // ─── POST handler ─────────────────────────────────────────────────────────────
 
@@ -292,17 +86,40 @@ export async function POST(req: Request) {
   }
   const rec = body as Record<string, unknown>;
 
-  const title       = typeof rec.title === "string" ? rec.title.trim() : "Rental Property";
-  const description = typeof rec.description === "string" ? rec.description.trim() : "";
-  const fields      = Array.isArray(rec.fields)    ? (rec.fields as LandlordField[]) : [];
-  const questions   = Array.isArray(rec.questions) ? (rec.questions as Question[]).map((q) => ({ ...q, branches: q.branches ?? [] })) : [];
   const answers     = rec.answers && typeof rec.answers === "object" ? (rec.answers as Record<string, string>) : {};
   const messages    = Array.isArray(rec.messages)  ? (rec.messages as IncomingMessage[]) : [];
-  const links: PropertyLinks = { ...DEFAULT_LINKS, ...(rec.links && typeof rec.links === "object" ? rec.links as Partial<PropertyLinks> : {}) };
   const sessionId   = typeof rec.sessionId === "string" ? rec.sessionId : null;
   const propertyId  = typeof rec.propertyId === "string" ? rec.propertyId : null;
-  const ai          = resolveAiInstructions(rec.aiInstructions as Partial<AiInstructions> | undefined);
-  const variables   = Array.isArray(rec.variables) ? (rec.variables as PropertyVariable[]) : [];
+
+  if (!propertyId) {
+    return NextResponse.json({ error: "Missing propertyId" }, { status: 400 });
+  }
+
+  // Fetch the actual property configuration from the database securely.
+  const db = createServiceClient();
+  const { data: prop, error: propErr } = await db
+    .from("properties")
+    .select("title, description, fields, questions, links, variables, ai_instructions, status, published_state")
+    .eq("id", propertyId)
+    .single();
+
+  if (propErr || !prop) {
+    return NextResponse.json({ error: "Property not found" }, { status: 404 });
+  }
+
+  // If the property isn't published (or being previewed by the owner), we block.
+  // Actually, wait, preview chats also hit this. But preview chats aren't real sessions.
+  // For safety, we will just use the published_state if it exists, otherwise the draft state.
+  // We don't block drafts here because landlords use this route to test their properties in the dashboard.
+  const sourceData = prop.published_state ? { ...prop, ...prop.published_state } : prop;
+
+  const title       = sourceData.title;
+  const description = sourceData.description;
+  const fields      = (sourceData.fields as LandlordField[]) ?? [];
+  const questions   = ((sourceData.questions as Question[]) ?? []).map((q) => ({ ...q, branches: q.branches ?? [] }));
+  const links: PropertyLinks = { ...DEFAULT_LINKS, ...(sourceData.links as Partial<PropertyLinks>) };
+  const ai          = resolveAiInstructions(sourceData.ai_instructions);
+  const variables   = (sourceData.variables as PropertyVariable[]) ?? [];
 
   // ── Load server-authoritative session state ──
 
@@ -357,7 +174,7 @@ export async function POST(req: Request) {
       userId: landlordId,
       propertyId,
       source: "tenant_chat",
-      model: MODEL,
+      model: ai.tenantChatModel === "high" ? MODEL : SONNET_MODEL,
       usage: extractData.usage,
       metadata: { phase: "extract", sessionId },
     });
@@ -447,12 +264,16 @@ export async function POST(req: Request) {
     if (links.bookingUrl) linkLines.push(`- Book a viewing: ${links.bookingUrl}`);
 
     if (linkLines.length > 0) {
-      responseContext = `\n\nIMPORTANT — QUALIFIED:\nThe applicant meets all requirements. Share these links:\n${linkLines.join("\n")}\nInclude the full URLs.`;
+      responseContext = `\n\nIMPORTANT — QUALIFIED:\nThe applicant meets all requirements. Share these links explicitly in your response:\n${linkLines.join("\n")}\nInclude the full URLs.`;
       if (sessionStatus === "completed") responseContext += `\nThis is the final message.`;
     } else if (sessionStatus === "completed") {
       responseContext = `\n\nIMPORTANT — QUALIFIED (FINAL MESSAGE):\nThe applicant meets all requirements. This is the final message.`;
     } else {
       responseContext = `\n\nNOTE: The applicant is qualified and meets all requirements.`;
+    }
+
+    if (sessionStatus === "qualified" && limit > 0) {
+      responseContext += `\nThey have ${limit - qualifiedFollowUpCount} follow-up questions remaining. Please mention this casually to them.`;
     }
   } else if (!messageRelevant && offTopicCount > 0) {
     responseContext = `\n\nNOTE: Off-topic message (${offTopicCount}/${ai.offTopicLimit || "∞"}). Redirect to screening questions.`;
@@ -482,7 +303,7 @@ export async function POST(req: Request) {
       userId: landlordId,
       propertyId,
       source: "tenant_chat",
-      model: MODEL,
+      model: ai.tenantChatModel === "high" ? MODEL : SONNET_MODEL,
       usage: respondData.usage,
       metadata: { phase: "respond", sessionId },
     });

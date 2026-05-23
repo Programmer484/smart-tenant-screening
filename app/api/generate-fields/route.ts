@@ -14,6 +14,7 @@ import { callClaude, ClaudeApiError, extractText, stripCodeFences } from "@/lib/
 import { generateId } from "@/lib/id-utils";
 import { sanitizeQuestions } from "@/lib/condition-utils";
 import { RULE_GENERATION_PROMPT } from "@/lib/landlord-rule";
+import { createClient } from "@/lib/supabase/server";
 const DEFAULT_MAX_FIELDS_PER_QUESTION = 3;
 
 const DEBUG = process.env.NODE_ENV !== "production";
@@ -377,6 +378,12 @@ export type GenerateFieldsResponse =
   | { ok: false; error: string; violations?: { text: string; fieldIds: string[]; id?: string }[]; orphanFieldIds?: string[] };
 
 export async function POST(req: Request) {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   const key = process.env.CLAUDE_API_KEY;
   if (!key) {
     return NextResponse.json({ error: "CLAUDE_API_KEY is not set" }, { status: 500 });

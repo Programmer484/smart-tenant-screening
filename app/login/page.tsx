@@ -77,7 +77,7 @@ export default function LoginPage() {
               <rect x="6.25" y="9.5" width="3.5" height="2.5" rx="0.75" fill="currentColor" />
             </svg>
           </div>
-          <span className="text-sm font-semibold text-[#1a2e2a]">RentScreen</span>
+          <span className="text-sm font-semibold text-[#1a2e2a]">Smart Tenant Chat</span>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">

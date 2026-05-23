@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { PropertyVariable } from "@/lib/property";
 import { generateId, labelToId } from "@/lib/id-utils";
 import {
@@ -9,7 +9,6 @@ import {
   textInputCls,
 } from "@/app/components/field-primitives";
 
-type VarRow = PropertyVariable & { _clientId: string; _isNew?: boolean };
 
 function VariableRow({
   row,
@@ -17,12 +16,12 @@ function VariableRow({
   onChange,
   onDelete,
 }: {
-  row: VarRow;
-  siblings: VarRow[];
-  onChange: (updated: VarRow) => void;
+  row: PropertyVariable;
+  siblings: PropertyVariable[];
+  onChange: (updated: PropertyVariable) => void;
   onDelete: () => void;
 }) {
-  const isLocked = !row._isNew;
+  const isLocked = false;
 
   const [touched, setTouched] = useState(false);
   const emptyLabelError = touched && !row.label.trim() ? "Label is required" : null;
@@ -33,7 +32,7 @@ function VariableRow({
   const labelBeforeEdit = useRef(row.label);
 
   function handleLabelChange(label: string) {
-    const updated: VarRow = { ...row, label };
+    const updated: PropertyVariable = { ...row, label };
     if (!isLocked && (!row.id || row.id === labelToId(row.label))) {
       updated.id = labelToId(label);
     }
@@ -46,7 +45,7 @@ function VariableRow({
         onDelete();
         return;
       }
-      const reverted: VarRow = { ...row, label: labelBeforeEdit.current };
+      const reverted: PropertyVariable = { ...row, label: labelBeforeEdit.current };
       if (!isLocked && (!row.id || row.id === labelToId(row.label))) {
         reverted.id = labelToId(labelBeforeEdit.current);
       }
@@ -115,14 +114,9 @@ function VariableRow({
   );
 }
 
-function fingerprint(vars: PropertyVariable[]) {
-  return vars.map((v) => v.id).join("\0") + "\0" + vars.length;
-}
-
 export default function VariablesSection({
   variables,
   onChange,
-  questionTexts = [],
   onBeforeDelete,
 }: {
   variables: PropertyVariable[];
@@ -130,28 +124,8 @@ export default function VariablesSection({
   questionTexts?: string[];
   onBeforeDelete?: (index: number) => boolean;
 }) {
-  const [rows, setRows] = useState<VarRow[]>(() =>
-    variables.map((v) => ({ ...v, _clientId: generateId() }))
-  );
-  const sigRef = useRef(fingerprint(variables));
-
-  useEffect(() => {
-    const sig = fingerprint(variables);
-    if (sig !== sigRef.current) {
-      sigRef.current = sig;
-      setRows(variables.map((v) => ({ ...v, _clientId: generateId() })));
-    }
-  }, [variables]);
-
-  function update(next: VarRow[]) {
-    setRows(next);
-    const plain: PropertyVariable[] = next.map(({ _clientId: _, _isNew: __, ...v }) => v);
-    sigRef.current = fingerprint(plain);
-    onChange(plain);
-  }
-
   function handleAdd() {
-    update([...rows, { _clientId: generateId(), _isNew: true, id: "", label: "", value: "", value_kind: "text" }]);
+    onChange([...variables, { id: generateId(), label: "", value: "", value_kind: "text" }]);
   }
 
   function requestDelete(i: number) {
@@ -159,22 +133,22 @@ export default function VariablesSection({
       const shouldProceed = onBeforeDelete(i);
       if (!shouldProceed) return;
     }
-    update(rows.filter((_, j) => j !== i));
+    onChange(variables.filter((_, j) => j !== i));
   }
 
   return (
     <section className="flex flex-col gap-3">
-      {rows.length > 0 ? (
+      {variables.length > 0 ? (
         <div className="flex flex-col gap-3">
-          {rows.map((row, i) => (
+          {variables.map((row, i) => (
             <VariableRow
-              key={row._clientId}
+              key={row.id || i}
               row={row}
-              siblings={rows}
+              siblings={variables}
               onChange={(updated) => {
-                const next = [...rows];
+                const next = [...variables];
                 next[i] = updated;
-                update(next);
+                onChange(next);
               }}
               onDelete={() => requestDelete(i)}
             />

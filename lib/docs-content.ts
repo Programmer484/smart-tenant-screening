@@ -22,8 +22,8 @@ The whole process has two sides:
 **To create your first property:**
 1. Click **New Property**
 2. Give it a title (e.g. "2BR Apartment on Main St") and a short description of the rental
-3. Work through the tabs — Details, Fields, Questions, Rules — to configure what you want to collect
-4. Go to the **Links** tab and copy your shareable link
+3. Work through the tabs — Details, Questions, Test, and the Advanced menu — to configure what you want to collect
+4. Go to **Advanced > Links** and copy your shareable link
 5. Send that link to anyone interested in the property
 
 That's it. Applicants will chat with the AI, and you'll see their results in the Applicants section.`,
@@ -38,9 +38,9 @@ That's it. Applicants will chat with the AI, and you'll see their results in the
 2. Open the **Property assistant** chat (floating button, bottom-right) and describe what you want to collect
 3. Review the proposed changes and apply them
 4. Ask the assistant to audit your flow ("anything missing?")
-5. Test by opening your share link yourself, then share it
+5. Test your flow using the **Test** tab, then share your link
 
-That's it. You rarely need to touch the Fields tab directly — the assistant creates the fields your questions and rules need automatically.
+That's it. You rarely need to touch the **Advanced > Fields** menu directly — the assistant creates the fields your questions and rules need automatically.
 
 ---
 
@@ -115,8 +115,8 @@ The description acts as the "brain" for the AI during the chat interview. When a
   },
   {
     id: "fields",
-    title: "Deep Dive: Fields",
-    content: `The **Fields** tab defines your data schema. Think of fields as the columns on a spreadsheet or the blanks on a traditional paper application form.
+    title: "Deep Dive: Fields (Advanced Menu)",
+    content: `The **Fields** section (found under the **Advanced** menu) defines your data schema. Think of fields as the columns on a spreadsheet or the blanks on a traditional paper application form.
 
 **How Fields Work:**
 - Every piece of information you want to collect (like "Monthly Income" or "Move-in Date") must be represented as a field.
@@ -161,8 +161,8 @@ You can inject dynamic text into your questions using variables. If you write: "
   },
   {
     id: "variables",
-    title: "Deep Dive: Variables",
-    content: `The **Variables** tab allows you to define reusable values that act as the single source of truth for your property's numbers and policies.
+    title: "Deep Dive: Variables (Advanced Menu)",
+    content: `The **Variables** section (under the **Advanced** menu) allows you to define reusable values that act as the single source of truth for your property's numbers and policies.
 
 **What are Variables?**
 Variables are key-value pairs (like \`monthly_rent = 2500\`) that you can reference throughout your Questions and Rules.
@@ -182,8 +182,8 @@ Variables are key-value pairs (like \`monthly_rent = 2500\`) that you can refere
   },
   {
     id: "rules",
-    title: "Deep Dive: Rules",
-    content: `The **Rules** tab provides a summary of all the automated screening logic embedded in your interview flow.
+    title: "Deep Dive: Rules (Advanced Menu)",
+    content: `The **Rules** section (under the **Advanced** menu) provides a summary of all the automated screening logic embedded in your interview flow.
 
 **How Rules Work:**
 Rules in RentScreen are actually powered by the branches attached to your questions. The Rules tab aggregates all these branches and displays them in a clear, easy-to-read format.
@@ -203,8 +203,8 @@ Rules evaluate the data extracted into your **Fields**.
   },
   {
     id: "links",
-    title: "Deep Dive: Links",
-    content: `The **Links** tab is the final step before you go live. It contains your sharing URLs and automated hand-off links.
+    title: "Deep Dive: Links (Advanced Menu)",
+    content: `The **Links** section (under the **Advanced** menu) is the final step before you go live. It contains your sharing URLs and automated hand-off links.
 
 **Your Shareable Link:**
 You will see a main URL like \`rentscreen.app/chat/your-property-slug\`.
@@ -222,8 +222,8 @@ It fully automates your pipeline. Unqualified leads are rejected politely, and q
   },
   {
     id: "ai-behavior",
-    title: "Deep Dive: AI Behavior",
-    content: `The **AI Behavior** tab gives you deep control over the "personality" and guardrails of the AI interviewer.
+    title: "Deep Dive: AI Behavior (Advanced Menu)",
+    content: `The **AI Behavior** section (under the **Advanced** menu) gives you deep control over the "personality" and guardrails of the AI interviewer.
 
 **Tone & Style:**
 - **Style Instructions:** Write plain English rules for how the AI should talk. E.g., "Be warm, welcoming, and use emojis." or "Be highly professional, concise, and do not use filler words." The AI will adopt this persona.
@@ -280,7 +280,7 @@ The AI will only answer questions it can address using your property description
 Yes — create as many properties as you need. Each has its own fields, questions, rules, and share link.
 
 **How do I test my setup before sharing it?**
-Open your property's share link yourself and go through the interview as if you were an applicant. You can add \`?debug=1\` to the URL to see which fields are being extracted and how rules are evaluating in real time.
+Use the **Test** tab in your property dashboard to simulate chats using generated personas or to jump directly to specific questions. You can also open your property's share link yourself and add \`?debug=1\` to the URL to see which fields are being extracted and how rules are evaluating in real time.
 
 **Can I change my questions after applicants have already started?**
 Yes — your configuration is live and updates apply to new sessions. Already-completed sessions are unaffected.`,

@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
 import Link from "next/link";
+import { signOut } from "@/app/actions";
 
 type UsageRow = {
   id: number;
@@ -46,10 +47,87 @@ function fmtDate(iso: string): string {
   return d.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
 }
 
-export default async function AccountPage() {
+import type { User } from "@supabase/supabase-js";
+
+export default async function AccountPage(props: { searchParams?: Promise<{ tab?: string }> | { tab?: string } }) {
+  const sp = props.searchParams ? await props.searchParams : {};
+  const tab = sp.tab || "profile";
+
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/login");
+
+  return (
+    <div className="mx-auto max-w-5xl px-6 py-10 flex flex-col md:flex-row gap-10">
+      {/* Sidebar */}
+      <aside className="w-full md:w-56 shrink-0">
+        <h1 className="mb-4 text-xl font-semibold text-[#1a2e2a]">Settings</h1>
+        <nav className="flex flex-col gap-1.5">
+          <Link
+            href="/account?tab=profile"
+            className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors ${
+              tab === "profile" ? "bg-[#1a2e2a]/5 text-[#1a2e2a] font-medium" : "text-[#1a2e2a]/60 hover:bg-[#1a2e2a]/5 hover:text-[#1a2e2a]"
+            }`}
+          >
+            Profile
+          </Link>
+          <Link
+            href="/account?tab=usage"
+            className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors ${
+              tab === "usage" ? "bg-[#1a2e2a]/5 text-[#1a2e2a] font-medium" : "text-[#1a2e2a]/60 hover:bg-[#1a2e2a]/5 hover:text-[#1a2e2a]"
+            }`}
+          >
+            Usage & Costs
+          </Link>
+        </nav>
+      </aside>
+
+      {/* Main Content */}
+      <div className="flex-1 min-w-0">
+        {tab === "profile" && <ProfileTab user={user} />}
+        {tab === "usage" && <UsageTab user={user} />}
+      </div>
+    </div>
+  );
+}
+
+function ProfileTab({ user }: { user: User }) {
+  return (
+    <section>
+      <div className="mb-8 border-b border-black/8 pb-4">
+        <h2 className="text-xl font-semibold text-[#1a2e2a]">Profile</h2>
+        <p className="mt-1 text-sm text-[#1a2e2a]/60">Manage your basic account details.</p>
+      </div>
+
+      <div className="rounded-xl border border-black/8 bg-white overflow-hidden">
+        <div className="border-b border-black/8 px-5 py-4">
+          <p className="text-sm font-medium text-[#1a2e2a]">Email Address</p>
+          <p className="text-sm text-[#1a2e2a]/60 mt-1">{user.email}</p>
+        </div>
+        <div className="px-5 py-4">
+          <p className="text-sm font-medium text-[#1a2e2a]">Account ID</p>
+          <p className="text-sm text-[#1a2e2a]/60 mt-1 font-mono text-xs">{user.id}</p>
+        </div>
+      </div>
+      
+      <div className="mt-8 pt-8 border-t border-black/8">
+        <h3 className="text-sm font-semibold text-red-600 mb-2">Danger Zone</h3>
+        <p className="text-sm text-[#1a2e2a]/60 mb-4">Sign out of your account on this device.</p>
+        <form action={signOut}>
+          <button
+            type="submit"
+            className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm font-medium text-red-600 transition-colors hover:bg-red-100 hover:text-red-700"
+          >
+            Sign out
+          </button>
+        </form>
+      </div>
+    </section>
+  );
+}
+
+async function UsageTab({ user }: { user: User }) {
+  const supabase = await createClient();
 
   // Current-month window
   const monthStart = new Date();
@@ -128,9 +206,12 @@ export default async function AccountPage() {
   const monthLabel = monthStart.toLocaleString(undefined, { month: "long", year: "numeric" });
 
   return (
-    <main className="mx-auto max-w-5xl px-6 py-10">
-      <div className="mb-8 flex items-baseline justify-between">
-        <h1 className="text-2xl font-semibold text-[#1a2e2a]">Usage &amp; Costs</h1>
+    <section>
+      <div className="mb-8 border-b border-black/8 pb-4 flex items-baseline justify-between">
+        <div>
+          <h2 className="text-xl font-semibold text-[#1a2e2a]">Usage & Costs</h2>
+          <p className="mt-1 text-sm text-[#1a2e2a]/60">Track your platform usage and token consumption.</p>
+        </div>
         <span className="text-sm text-[#1a2e2a]/55">{monthLabel}</span>
       </div>
 
@@ -266,7 +347,7 @@ export default async function AccountPage() {
           Showing the most recent {recent.length} of all events. Costs derived from list prices for Opus 4.7 (input $15/M, cache write $18.75/M, cache read $1.50/M, output $75/M) and Whisper-1 ($0.006/min).
         </p>
       </section>
-    </main>
+    </section>
   );
 }
 
