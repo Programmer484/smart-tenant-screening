@@ -69,6 +69,10 @@ export default function ChatPage() {
   const [pageReady, setPageReady] = useState(false);
   const [debugInfo, setDebugInfo] = useState<Record<string, unknown> | null>(null);
 
+  const [pendingFields, setPendingFields] = useState<LandlordField[]>([]);
+  const [carouselIndex, setCarouselIndex] = useState(0);
+  const [carouselDrafts, setCarouselDrafts] = useState<Record<string, string>>({});
+
   const [showDebug] = useState(() =>
     typeof window !== "undefined" &&
     new URLSearchParams(window.location.search).get("debug") === "1"
@@ -112,12 +116,14 @@ export default function ChatPage() {
     currentAnswers: Record<string, string>,
     apiMessages: ApiMessage[],
     sid: string,
+    skipExtraction?: boolean,
   ) {
     return {
       answers: currentAnswers,
       messages: apiMessages,
       sessionId: sid,
       propertyId: cfg.id,
+      skipExtraction,
     };
   }
 
@@ -141,8 +147,12 @@ export default function ChatPage() {
         body: JSON.stringify(buildChatPayload(cfg, initialAnswers, [{ role: "user", content: prompt }], sid)),
       });
       if (res.ok) {
-        const data = (await res.json()) as { reply?: string; extracted?: Extraction[]; sessionStatus?: string };
+        const data = (await res.json()) as { reply?: string; extracted?: Extraction[]; sessionStatus?: string; pendingFields?: LandlordField[] };
         setMessages([{ id: generateId(), role: "assistant", text: data.reply ?? "Welcome! How can I help you today?", extracted: data.extracted }]);
+        const applicableFields = (data.pendingFields ?? []).filter((f) => ["number", "date", "enum", "boolean"].includes(f.value_kind));
+        setPendingFields(applicableFields);
+        setCarouselIndex(0);
+        setCarouselDrafts({});
       } else {
         setMessages([{ id: generateId(), role: "assistant", text: `Welcome! I'm here to help with your application for ${cfg.title}.` }]);
       }
@@ -277,14 +287,34 @@ export default function ChatPage() {
     return () => document.removeEventListener("mousedown", handleClick);
   }, [menuOpen]);
 
-  async function send() {
-    const text = input.trim();
+  function handleCarouselSelect(fieldId: string, value: string) {
+    const nextDrafts = { ...carouselDrafts, [fieldId]: value };
+    setCarouselDrafts(nextDrafts);
+    
+    if (carouselIndex < pendingFields.length - 1) {
+      setCarouselIndex(carouselIndex + 1);
+    } else {
+      const newAnswers = { ...answers, ...nextDrafts };
+      setAnswers(newAnswers);
+      
+      const text = pendingFields.map((f) => {
+        const val = nextDrafts[f.id];
+        return `${val}`;
+      }).join(", ");
+      
+      setPendingFields([]);
+      void send(text, true, newAnswers);
+    }
+  }
+
+  async function send(textOverride?: string, skipExtractionOverride?: boolean, answersOverride?: Record<string, string>) {
+    const text = textOverride ?? input.trim();
     if (!text || sending || !config || inputDisabled || !sessionId) return;
 
     const userMsg: Message = { id: generateId(), role: "user", text };
     const nextMessages = [...messages, userMsg];
     setMessages(nextMessages);
-    setInput("");
+    if (!textOverride) setInput("");
     setSending(true);
 
     const apiHistory: ApiMessage[] = nextMessages.map((m) => ({
@@ -293,10 +323,11 @@ export default function ChatPage() {
     }));
 
     try {
+      const currentAnswers = answersOverride ?? answers;
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildChatPayload(config, answers, apiHistory, sessionId)),
+        body: JSON.stringify(buildChatPayload(config, currentAnswers, apiHistory, sessionId, skipExtractionOverride)),
       });
 
       if (!res.ok) {
@@ -314,6 +345,7 @@ export default function ChatPage() {
         extracted?: Extraction[];
         sessionStatus?: string;
         debugInfo?: Record<string, unknown>;
+        pendingFields?: LandlordField[];
       };
 
       const extracted = data.extracted ?? [];
@@ -326,6 +358,11 @@ export default function ChatPage() {
         ...prev,
         { id: generateId(), role: "assistant", text: reply, extracted },
       ]);
+      
+      const applicableFields = (data.pendingFields ?? []).filter((f) => ["number", "date", "enum", "boolean"].includes(f.value_kind));
+      setPendingFields(applicableFields);
+      setCarouselIndex(0);
+      setCarouselDrafts({});
 
       if (extracted.length) {
         setAnswers((prev) => {
@@ -557,6 +594,71 @@ export default function ChatPage() {
               </div>
             </div>
           )}
+
+          {pendingFields.length > 0 && !sending && (() => {
+            const field = pendingFields[carouselIndex];
+            if (!field) return null;
+            return (
+              <div className="flex w-full max-w-sm flex-col overflow-hidden rounded-2xl border border-teal-200 bg-teal-50/40 shadow-sm mt-2 mb-2 animate-in fade-in slide-in-from-bottom-2 duration-300">
+                <div className="flex items-center justify-between border-b border-teal-100 bg-teal-100/40 px-3 py-2">
+                  <button
+                    type="button"
+                    disabled={carouselIndex === 0}
+                    onClick={() => setCarouselIndex(carouselIndex - 1)}
+                    className="flex h-6 w-6 items-center justify-center rounded-full text-teal-800 transition-colors hover:bg-teal-200/50 disabled:opacity-30 disabled:hover:bg-transparent"
+                  >
+                    ←
+                  </button>
+                  <span className="text-xs font-semibold text-teal-900">{field.label}</span>
+                  <button
+                    type="button"
+                    disabled={carouselIndex === pendingFields.length - 1}
+                    onClick={() => setCarouselIndex(carouselIndex + 1)}
+                    className="flex h-6 w-6 items-center justify-center rounded-full text-teal-800 transition-colors hover:bg-teal-200/50 disabled:opacity-30 disabled:hover:bg-transparent"
+                  >
+                    →
+                  </button>
+                </div>
+                <div className="p-4">
+                  {field.value_kind === "boolean" && (
+                    <div className="flex gap-2">
+                      {["Yes", "No"].map(opt => (
+                         <button key={opt} onClick={() => handleCarouselSelect(field.id, opt.toLowerCase() === "yes" ? "true" : "false")} className="flex-1 rounded-lg border border-teal-200 bg-white py-2.5 text-sm font-medium text-teal-800 shadow-sm transition-colors hover:bg-teal-50 hover:border-teal-300">
+                           {opt}
+                         </button>
+                      ))}
+                    </div>
+                  )}
+                  {field.value_kind === "enum" && (
+                    <div className="flex flex-col gap-2">
+                      {field.options?.map(opt => (
+                        <button key={opt} onClick={() => handleCarouselSelect(field.id, opt)} className="rounded-lg border border-teal-200 bg-white py-2.5 px-4 text-left text-sm font-medium text-teal-800 shadow-sm transition-colors hover:bg-teal-50 hover:border-teal-300">
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {field.value_kind === "date" && (
+                    <div className="flex flex-col gap-3">
+                      <input type="date" value={carouselDrafts[field.id] || ""} onChange={(e) => {
+                        const val = e.target.value;
+                        setCarouselDrafts({...carouselDrafts, [field.id]: val});
+                        if (val) handleCarouselSelect(field.id, val);
+                      }} className="w-full rounded-lg border border-teal-200 bg-white px-4 py-2.5 text-sm text-[#1a2e2a] focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
+                    </div>
+                  )}
+                  {field.value_kind === "number" && (
+                    <div className="flex flex-col gap-3">
+                      <input type="number" value={carouselDrafts[field.id] || ""} onChange={(e) => setCarouselDrafts({...carouselDrafts, [field.id]: e.target.value})} onKeyDown={(e) => { if (e.key === "Enter" && carouselDrafts[field.id]) handleCarouselSelect(field.id, carouselDrafts[field.id]) }} placeholder="Enter number..." className="w-full rounded-lg border border-teal-200 bg-white px-4 py-2.5 text-sm text-[#1a2e2a] focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
+                      <button onClick={() => handleCarouselSelect(field.id, carouselDrafts[field.id] || "")} disabled={!carouselDrafts[field.id]} className="w-full rounded-lg bg-teal-700 py-2.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-teal-800 disabled:opacity-50">
+                        Confirm
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           <div ref={bottomRef} />
         </div>

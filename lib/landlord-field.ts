@@ -40,6 +40,8 @@ export type LandlordField = {
   options?: string[];
   /** Permanent fields cannot be deleted or reordered below position 0 */
   permanent?: boolean;
+  /** Archived fields are kept for historical answer data but hidden from the AI and field picker */
+  archived?: boolean;
 };
 
 /** The built-in name field — always present on every property */

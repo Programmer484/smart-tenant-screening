@@ -1,5 +1,5 @@
 export const ANTHROPIC_VERSION = "2023-06-01";
-export const MODEL = "claude-opus-4-7";
+export const MODEL = "claude-opus-4-8";
 
 type CacheControl = { type: "ephemeral" };
 

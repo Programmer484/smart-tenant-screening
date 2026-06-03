@@ -50,3 +50,17 @@ export type Question = {
   /** If true, walkTree treats this question's fields as unanswered until it has been explicitly asked, even if those fields were captured by an earlier question. */
   recapture?: boolean;
 };
+
+export function toRoman(n: number): string {
+  const map: [number, string][] = [
+    [1000, "m"], [900, "cm"], [500, "d"], [400, "cd"], [100, "c"], [90, "xc"],
+    [50, "l"], [40, "xl"], [10, "x"], [9, "ix"], [5, "v"], [4, "iv"], [1, "i"],
+  ];
+  return map.reduce((s, [v, r]) => { while (n >= v) { s += r; n -= v; } return s; }, "");
+}
+
+export function computeLabel(indices: number[]): string {
+  if (indices.length === 1) return `Q${indices[0] + 1}`;
+  if (indices.length === 2) return `Q${indices[0] + 1}${String.fromCharCode(97 + indices[1])}`;
+  return `Q${indices[0] + 1}${String.fromCharCode(97 + indices[1])}.${toRoman(indices[2] + 1)}`;
+}

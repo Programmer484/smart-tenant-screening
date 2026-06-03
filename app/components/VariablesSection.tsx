@@ -21,7 +21,6 @@ function VariableRow({
   onChange: (updated: PropertyVariable) => void;
   onDelete: () => void;
 }) {
-  const isLocked = false;
 
   const [touched, setTouched] = useState(false);
   const emptyLabelError = touched && !row.label.trim() ? "Label is required" : null;
@@ -31,12 +30,10 @@ function VariableRow({
 
   const labelBeforeEdit = useRef(row.label);
 
+  // The id always tracks the label. Renaming cascades to every {{id}} reference
+  // (handled by the parent), so variables stay editable at any time.
   function handleLabelChange(label: string) {
-    const updated: PropertyVariable = { ...row, label };
-    if (!isLocked && (!row.id || row.id === labelToId(row.label))) {
-      updated.id = labelToId(label);
-    }
-    onChange(updated);
+    onChange({ ...row, label, id: labelToId(label) });
   }
 
   function handleLabelBlur() {
@@ -45,11 +42,7 @@ function VariableRow({
         onDelete();
         return;
       }
-      const reverted: PropertyVariable = { ...row, label: labelBeforeEdit.current };
-      if (!isLocked && (!row.id || row.id === labelToId(row.label))) {
-        reverted.id = labelToId(labelBeforeEdit.current);
-      }
-      onChange(reverted);
+      onChange({ ...row, label: labelBeforeEdit.current, id: labelToId(labelBeforeEdit.current) });
     } else {
       labelBeforeEdit.current = row.label;
     }
@@ -103,8 +96,8 @@ function VariableRow({
         )}
         <p className="text-[10px] text-foreground/35">
           Appears as{" "}
-          <span className="inline-flex items-center rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[10px] font-medium text-violet-700 leading-none">
-            {row.label || "—"}
+          <span className="font-mono text-[11px] font-semibold text-indigo-700">
+            {row.id ? `{{${row.id}}}` : "—"}
           </span>{" "}
           in question text
         </p>
@@ -121,11 +114,10 @@ export default function VariablesSection({
 }: {
   variables: PropertyVariable[];
   onChange: (vars: PropertyVariable[]) => void;
-  questionTexts?: string[];
   onBeforeDelete?: (index: number) => boolean;
 }) {
   function handleAdd() {
-    onChange([...variables, { id: generateId(), label: "", value: "", value_kind: "text" }]);
+    onChange([...variables, { id: "", label: "", value: "", value_kind: "text", _clientId: generateId() }]);
   }
 
   function requestDelete(i: number) {
@@ -142,7 +134,7 @@ export default function VariablesSection({
         <div className="flex flex-col gap-3">
           {variables.map((row, i) => (
             <VariableRow
-              key={row.id || i}
+              key={row._clientId || row.id || i}
               row={row}
               siblings={variables}
               onChange={(updated) => {

@@ -3,8 +3,8 @@
 import { useMemo, useState, useCallback, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import type { LandlordField } from "@/lib/landlord-field";
-import type { Question } from "@/lib/question";
-import type { PropertyVariable, AiInstructions } from "@/lib/property";
+import { type Question, computeLabel } from "@/lib/question";
+import type { Persona, PropertyVariable, AiInstructions } from "@/lib/property";
 import {
   walkWithAnswers,
   type WalkTrace,
@@ -12,17 +12,6 @@ import {
 import { validatePublishableProperty } from "@/lib/property-validation";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
-
-type Persona = {
-  id: string;
-  name: string;
-  scenario: string;
-  /** Pre-set answers for the persona (the landlord's baseline). */
-  answers: Record<string, string>;
-  source: "generated" | "custom" | "jump";
-  /** When true the persona is in-memory only and is never written to localStorage. */
-  ephemeral?: boolean;
-};
 
 type FieldFailure = {
   fieldId: string;
@@ -87,6 +76,8 @@ type Props = {
   questions: Question[];
   variables: PropertyVariable[];
   aiInstructions: AiInstructions;
+  testPersonas: Persona[];
+  onTestPersonasChange: (personas: Persona[]) => void;
 };
 
 // ─── Tree flattening ─────────────────────────────────────────────────────────
@@ -99,19 +90,7 @@ type FlatItem = {
   depth: number;
 };
 
-function toRoman(n: number): string {
-  const map: [number, string][] = [
-    [1000, "m"], [900, "cm"], [500, "d"], [400, "cd"], [100, "c"], [90, "xc"],
-    [50, "l"], [40, "xl"], [10, "x"], [9, "ix"], [5, "v"], [4, "iv"], [1, "i"],
-  ];
-  return map.reduce((s, [v, r]) => { while (n >= v) { s += r; n -= v; } return s; }, "");
-}
-
-function computeLabel(indices: number[]): string {
-  if (indices.length === 1) return `Q${indices[0] + 1}`;
-  if (indices.length === 2) return `Q${indices[0] + 1}${String.fromCharCode(97 + indices[1])}`;
-  return `Q${indices[0] + 1}${String.fromCharCode(97 + indices[1])}.${toRoman(indices[2] + 1)}`;
-}
+// ─── Tree flattening ─────────────────────────────────────────────────────────
 
 function flattenForDisplay(qs: Question[]): FlatItem[] {
   const out: FlatItem[] = [];
@@ -181,37 +160,6 @@ const NODE_STATE_CLS: Record<NodeState, string> = {
   skipped:         "border-foreground/10 bg-white",
 };
 
-// ─── localStorage persistence ────────────────────────────────────────────────
-
-function storageKey(propertyId: string): string {
-  return `testlab.personas.${propertyId}`;
-}
-
-function loadPersonas(propertyId: string): Persona[] {
-  try {
-    const raw = localStorage.getItem(storageKey(propertyId));
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((p): p is Persona =>
-      typeof p === "object" && p !== null &&
-      typeof (p as Persona).id === "string" &&
-      typeof (p as Persona).name === "string",
-    );
-  } catch {
-    return [];
-  }
-}
-
-function savePersonas(propertyId: string, personas: Persona[]): void {
-  try {
-    const persistable = personas.filter((p) => !p.ephemeral);
-    localStorage.setItem(storageKey(propertyId), JSON.stringify(persistable));
-  } catch {
-    /* quota / disabled — ignore */
-  }
-}
-
 // ─── Field value input ───────────────────────────────────────────────────────
 
 function FieldValueInput({
@@ -249,7 +197,26 @@ function FieldValueInput({
     );
   }
   if (field.value_kind === "date") {
-    return <input type="date" value={value} onChange={(e) => onChange(e.target.value)} className={base} />;
+    let displayValue = value;
+    if (value) {
+      const parsed = Date.parse(value);
+      if (!isNaN(parsed)) {
+        const date = new Date(parsed);
+        const isISO = value.includes("T") || value.includes("Z");
+        if (!isISO) {
+          const yyyy = date.getFullYear();
+          const mm = String(date.getMonth() + 1).padStart(2, "0");
+          const dd = String(date.getDate()).padStart(2, "0");
+          displayValue = `${yyyy}-${mm}-${dd}`;
+        } else {
+          const yyyy = date.getUTCFullYear();
+          const mm = String(date.getUTCMonth() + 1).padStart(2, "0");
+          const dd = String(date.getUTCDate()).padStart(2, "0");
+          displayValue = `${yyyy}-${mm}-${dd}`;
+        }
+      }
+    }
+    return <input type="date" value={displayValue} onChange={(e) => onChange(e.target.value)} className={base} />;
   }
   if (field.value_kind === "number") {
     return <input type="number" value={value} onChange={(e) => onChange(e.target.value)} className={base} />;
@@ -267,13 +234,13 @@ export default function PropertyTestLab({
   questions,
   variables,
   aiInstructions,
+  testPersonas,
+  onTestPersonasChange,
 }: Props) {
-  const [personas, setPersonas] = useState<Persona[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [personas, setPersonas] = useState<Persona[]>(testPersonas);
+  const [activeId, setActiveId] = useState<string | null>(personas[0]?.id ?? null);
   const [chats, setChats] = useState<Record<string, ChatState>>({});
-  const [generating, setGenerating] = useState(false);
   const [jumpingPathId, setJumpingPathId] = useState<string | null>(null);
-  const [hydrated, setHydrated] = useState(false);
   const [editPersonaMeta, setEditPersonaMeta] = useState(false);
   /** When set, the named persona will have its chat auto-started on next tick. */
   const [pendingStartId, setPendingStartId] = useState<string | null>(null);
@@ -286,19 +253,10 @@ export default function PropertyTestLab({
   /** Collapse state for the question tree (default closed — chat is the focus). */
   const [treeOpen, setTreeOpen] = useState(false);
 
-  // Load from localStorage on mount.
+  // Persist personas to parent (excluding ephemeral ones).
   useEffect(() => {
-    const stored = loadPersonas(propertyId);
-    setPersonas(stored);
-    setActiveId(stored[0]?.id ?? null);
-    setHydrated(true);
-  }, [propertyId]);
-
-  // Persist personas. Chats are intentionally ephemeral.
-  useEffect(() => {
-    if (!hydrated) return;
-    savePersonas(propertyId, personas);
-  }, [hydrated, propertyId, personas]);
+    onTestPersonasChange(personas.filter((p) => !p.ephemeral));
+  }, [personas, onTestPersonasChange]);
 
   const treeItems = useMemo(() => flattenForDisplay(questions), [questions]);
   const activePersona = personas.find((p) => p.id === activeId) ?? null;
@@ -323,34 +281,6 @@ export default function PropertyTestLab({
   }, [activePersona, activeChat, liveTrace]);
 
   // ── Persona operations ─────────────────────────────────────────────────
-
-  const callGenerate = useCallback(async () => {
-    setGenerating(true);
-    try {
-      const res = await fetch("/api/property/test-personas", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ propertyId, title, description, fields, questions, variables }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data.error || `Request failed (${res.status})`);
-        return;
-      }
-      const next: Persona[] = (data.personas ?? []).map((p: Omit<Persona, "source">) => ({
-        ...p,
-        source: "generated" as const,
-      }));
-      // Replace generated ones; preserve custom + jump personas.
-      setPersonas((prev) => [...next, ...prev.filter((p) => p.source !== "generated")]);
-      setActiveId(next[0]?.id ?? activeId);
-      toast.success(`Generated ${next.length} personas`);
-    } catch (err) {
-      toast.error((err as Error).message);
-    } finally {
-      setGenerating(false);
-    }
-  }, [propertyId, title, description, fields, questions, variables, activeId]);
 
   const callJump = useCallback(
     async (path: FlatItem["path"]) => {
@@ -493,7 +423,7 @@ export default function PropertyTestLab({
   // ── Chat operations ────────────────────────────────────────────────────
 
   const buildChatPayload = useCallback(
-    (state: ChatState, apiMessages: { role: "user" | "assistant"; content: string }[]) => ({
+    (state: ChatState, apiMessages: { role: "user" | "assistant"; content: string }[], skipExtraction?: boolean) => ({
       title,
       description,
       fields,
@@ -503,6 +433,7 @@ export default function PropertyTestLab({
       answers: state.answers,
       messages: apiMessages,
       propertyId,
+      skipExtraction,
       // No sessionId — chat stays in-memory and is NOT persisted to applicants.
     }),
     [title, description, fields, questions, variables, aiInstructions, propertyId],
@@ -513,11 +444,12 @@ export default function PropertyTestLab({
       persona: Persona,
       state: ChatState,
       apiMessages: { role: "user" | "assistant"; content: string }[],
+      skipExtraction?: boolean,
     ): Promise<{ reply: string; extracted: Extraction[]; sessionStatus: string } | { error: string }> => {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildChatPayload(state, apiMessages)),
+        body: JSON.stringify(buildChatPayload(state, apiMessages, skipExtraction)),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -567,7 +499,7 @@ export default function PropertyTestLab({
         ? "(start of conversation — the applicant is already partway through. Greet briefly and ask the next pending screening question. Do NOT re-ask anything already answered.)"
         : "(start of conversation — greet briefly and ask the first screening question.)";
 
-      const result = await callChat(persona, state, [{ role: "user", content: greetPrompt }]);
+      const result = await callChat(persona, state, [{ role: "user", content: greetPrompt }], true);
       if ("error" in result) {
         toast.error(result.error);
         setChats((prev) => ({
@@ -756,20 +688,12 @@ export default function PropertyTestLab({
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={callGenerate}
-                  disabled={!canAct || generating}
-                  className="flex-1 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-medium text-white shadow-sm transition-opacity hover:opacity-90 disabled:opacity-40"
-                >
-                  {generating ? "Generating…" : personas.some((p) => p.source === "generated") ? "Regenerate" : "Generate personas"}
-                </button>
-                <button
-                  type="button"
                   onClick={addCustomPersona}
                   disabled={!canAct}
-                  className="rounded-lg border border-black/10 px-2 py-1.5 text-xs font-medium text-foreground/70 transition-colors hover:bg-[#f7f9f8] disabled:opacity-40"
+                  className="w-full rounded-lg border border-black/10 px-2 py-1.5 text-xs font-medium text-foreground/70 transition-colors hover:bg-[#f7f9f8] disabled:opacity-40"
                   title="Add a blank persona"
                 >
-                  + New
+                  + New Persona
                 </button>
               </div>
 

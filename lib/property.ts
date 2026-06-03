@@ -59,6 +59,19 @@ export type PropertyVariable = {
   label: string;
   value: string;
   value_kind?: FieldValueKind;
+  /** Client-only stable key for React lists; not persisted meaningfully */
+  _clientId?: string;
+};
+
+export type Persona = {
+  id: string;
+  name: string;
+  scenario: string;
+  /** Pre-set answers for the persona (the landlord's baseline). */
+  answers: Record<string, string>;
+  source: "generated" | "custom" | "jump";
+  /** When true the persona is in-memory only and is never written to the database. */
+  ephemeral?: boolean;
 };
 
 export type PublishedState = {
@@ -89,6 +102,8 @@ export type PropertyRecord = {
   variables: PropertyVariable[];
   /** Free-form notes the landlord-assistant chatbot reads and can append to. */
   agent_memory: string;
+  /** Custom test personas created by the landlord */
+  test_personas?: Persona[];
   published_state?: PublishedState | null;
   created_at: string;
   updated_at: string;

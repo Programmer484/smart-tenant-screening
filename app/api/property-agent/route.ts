@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { callClaude, ClaudeApiError, MODEL, HAIKU_MODEL, SONNET_MODEL, extractText, type AnthropicBlock } from "@/lib/anthropic";
 import { DOCS_FULL_TEXT } from "@/lib/docs-content";
 import { generatePropertyProposal, type GeneratePropertyResult } from "@/app/api/generate-property/route";
+import { applyProposalToProperty, mergeProposals, resultToProposalInput, type ProposalInput } from "@/lib/apply-proposal";
 import { recordAnthropicUsage, resolveLandlordForProperty } from "@/lib/usage-recorder";
 import {
   type Message,
@@ -14,6 +15,7 @@ import {
   stripDocsFromHistory,
   appendMemoryNote
 } from "@/lib/property-agent-utils";
+import { logSystemError } from "@/lib/error-logger";
 import { createClient } from "@/lib/supabase/server";
 
 const DEBUG = process.env.NODE_ENV !== "production";
@@ -64,10 +66,56 @@ export async function POST(req: Request) {
   // Strip any prior docs blobs out of history so we don't pay full input price each turn.
   stripDocsFromHistory(incoming);
 
+  // A draft proposal may be in progress. Apply it to the in-memory property so the
+  // agent reasons and regenerates against the drafted state (it only needs to emit
+  // the new change); we merge that increment back into the draft after generation.
+  const pendingProposal: ProposalInput | null =
+    rec.pendingProposal && typeof rec.pendingProposal === "object"
+      ? (rec.pendingProposal as ProposalInput)
+      : null;
+  if (pendingProposal) {
+    Object.assign(property, applyProposalToProperty(property, pendingProposal));
+  }
+
   const workingMessages: Message[] = [...incoming];
+  if (pendingProposal && workingMessages.length > 0) {
+    const lastMsg = workingMessages[workingMessages.length - 1];
+    if (lastMsg.role === "user" && typeof lastMsg.content === "string") {
+      lastMsg.content = `${lastMsg.content}\n\n[System: The schema above already includes the landlord's IN-PROGRESS DRAFT changes, but that draft has NOT been applied or saved — it is waiting for the landlord to review and approve it in the proposal panel. You cannot apply or save it yourself. Make only the new change the landlord is now asking for; do not repeat the existing draft. If their request is already satisfied by the draft, tell them it is included in the pending draft and they can review and apply it in the proposal panel — do not claim it is already live.]`;
+    }
+  }
+
   const newMessages: Message[] = [];
   let proposal: GeneratePropertyResult | null = null;
+  // Running draft (relative to the saved property) so multiple propose calls within
+  // a single turn accumulate instead of overwriting one another.
+  let accumulated: ProposalInput | null = pendingProposal;
   let memoryUpdated = false;
+
+  // Debug trace surfaced to the landlord's Debug tab: routing, model choice, the
+  // agent's text/tool calls each iteration, and what generation produced.
+  type DebugIteration = {
+    iter: number;
+    stopReason: string | null;
+    text: string;
+    toolCalls: { name: string; input: unknown }[];
+    toolResults: { name: string; isError: boolean; preview: string }[];
+  };
+  type DebugGeneration = {
+    prompt: string;
+    result: { newFields: number; questions: number; deletedQuestions: number; variablesChanged: boolean; notes: string[] };
+  };
+  const debug = {
+    startedAt: Date.now(),
+    route: "",
+    classification: "",
+    model: "",
+    modelReason: "",
+    pendingProposalApplied: !!pendingProposal,
+    iterations: [] as DebugIteration[],
+    generations: [] as DebugGeneration[],
+  };
+  const previewText = (s: string, n = 800) => (s.length > n ? `${s.slice(0, n)}… (${s.length} chars total)` : s);
 
   type UsageEntry = {
     phase: string;
@@ -90,7 +138,15 @@ export async function POST(req: Request) {
     });
   };
 
-  try {
+  // We stream NDJSON phase events so the client can show an accurate loading
+  // state — in particular, the "Generating proposal" notice should appear only
+  // when generation actually starts, not while the agent is deciding whether to
+  // ask a clarifying question. The final payload arrives as a "done" event.
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (obj: unknown) => controller.enqueue(encoder.encode(JSON.stringify(obj) + "\n"));
+      try {
     const ROUTER_SYSTEM = `You are a router.
 Classify the user's latest message into EXACTLY ONE of the following four states based on what the AI needs to read to answer it:
 
@@ -133,6 +189,14 @@ Reply with EXACTLY one token: EDIT, PROPERTY, DOCS, or OTHER.`;
     
     log(`router decided: ${route} -> mainModel: ${mainModel}`);
 
+    debug.route = route;
+    debug.classification = route.includes("EDIT") ? "EDIT" : route.includes("PROPERTY") ? "PROPERTY" : route.includes("DOCS") ? "DOCS" : "OTHER";
+    debug.model = mainModel;
+    debug.modelReason =
+      debug.classification === "EDIT" ? `EDIT → generationModel="${property.aiInstructions.generationModel}"`
+      : debug.classification === "PROPERTY" ? `PROPERTY → auditModel="${property.aiInstructions.auditModel}"`
+      : `${debug.classification} → Haiku`;
+
     for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
       const resp = await callClaude(key, {
         model: mainModel,
@@ -162,6 +226,15 @@ Reply with EXACTLY one token: EDIT, PROPERTY, DOCS, or OTHER.`;
 
       const toolUses = assistantBlocks.filter((b): b is Extract<AnthropicBlock, { type: "tool_use" }> => b.type === "tool_use");
 
+      const dbgIter: DebugIteration = {
+        iter,
+        stopReason: resp.stop_reason ?? null,
+        text: extractText(resp),
+        toolCalls: toolUses.map((u) => ({ name: u.name, input: u.input })),
+        toolResults: [],
+      };
+      debug.iterations.push(dbgIter);
+
       if (toolUses.length === 0 || resp.stop_reason !== "tool_use") {
         break;
       }
@@ -182,9 +255,10 @@ Reply with EXACTLY one token: EDIT, PROPERTY, DOCS, or OTHER.`;
             continue;
           }
           try {
+            send({ type: "phase", phase: "generating" });
             const generated = await generatePropertyProposal(key, {
               description: prompt,
-              existingFields: property.fields.map((f) => ({ id: f.id, label: f.label, value_kind: f.value_kind, options: f.options })),
+              existingFields: property.fields.filter((f) => !f.archived).map((f) => ({ id: f.id, label: f.label, value_kind: f.value_kind, options: f.options })),
               existingQuestions: property.questions.map((q) => ({
                 id: q.id,
                 text: q.text,
@@ -210,7 +284,24 @@ Reply with EXACTLY one token: EDIT, PROPERTY, DOCS, or OTHER.`;
                 }
               },
             });
-            proposal = generated;
+            // The increment was generated against the current (draft-applied)
+            // baseline. Fold it into the running cumulative so the returned proposal
+            // stays relative to the saved property and no earlier change is lost —
+            // including a prior propose call within this same turn. Then advance the
+            // in-memory baseline so any further propose call this turn builds on it.
+            proposal = accumulated ? mergeProposals(accumulated, generated) : generated;
+            accumulated = resultToProposalInput(proposal);
+            Object.assign(property, applyProposalToProperty(property, resultToProposalInput(generated)));
+            debug.generations.push({
+              prompt,
+              result: {
+                newFields: generated.newFields.length,
+                questions: generated.questions.length,
+                deletedQuestions: generated.deletedQuestionIds.length,
+                variablesChanged: !!generated.variables,
+                notes: generated.notesToUser,
+              },
+            });
             const summary = [
               `Proposal drafted (awaiting landlord approval):`,
               generated.newFields.length ? `- ${generated.newFields.length} new field(s): ${generated.newFields.map((f) => f.id).join(", ")}` : "",
@@ -225,6 +316,14 @@ Reply with EXACTLY one token: EDIT, PROPERTY, DOCS, or OTHER.`;
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
             log(`propose_property_changes failed: ${msg}`);
+            if (landlordId) {
+              void logSystemError({
+                userId: landlordId,
+                propertyId,
+                source: "generate_property",
+                errorMessage: msg,
+              });
+            }
             toolResults.push({
               type: "tool_result",
               tool_use_id: use.id,
@@ -260,39 +359,61 @@ Reply with EXACTLY one token: EDIT, PROPERTY, DOCS, or OTHER.`;
         }
       }
 
+      // Record this iteration's tool results for the Debug tab (docs blobs truncated).
+      const nameByUseId = new Map(toolUses.map((u) => [u.id, u.name]));
+      for (const tr of toolResults) {
+        dbgIter.toolResults.push({
+          name: nameByUseId.get(tr.tool_use_id) ?? "unknown",
+          isError: !!tr.is_error,
+          preview: previewText(typeof tr.content === "string" ? tr.content : JSON.stringify(tr.content)),
+        });
+      }
+
       const userMsg: Message = { role: "user", content: toolResults };
       workingMessages.push(userMsg);
       newMessages.push(userMsg);
     }
-  } catch (err) {
-    if (err instanceof ClaudeApiError) {
-      return NextResponse.json({ error: err.message }, { status: err.status });
-    }
-    const msg = err instanceof Error ? err.message : "Unknown error";
-    return NextResponse.json({ error: msg }, { status: 500 });
-  }
 
-  // Strip docs from the messages we return to the client too — saves bandwidth and
-  // prevents the client from storing/re-sending the full blob on the next turn.
-  stripDocsFromHistory(newMessages);
+        // Strip docs from the messages we return to the client too — saves bandwidth
+        // and prevents the client from storing/re-sending the full blob next turn.
+        stripDocsFromHistory(newMessages);
 
-  // Pull the final visible text reply from the last assistant turn.
-  const lastAssistant = [...newMessages].reverse().find((m) => m.role === "assistant");
-  let reply = "";
-  if (lastAssistant && Array.isArray(lastAssistant.content)) {
-    reply = lastAssistant.content
-      .filter((b): b is Extract<AnthropicBlock, { type: "text" }> => b.type === "text")
-      .map((b) => b.text)
-      .join("")
-      .trim();
-  }
-  if (!reply) reply = "Done.";
+        // Pull the final visible text reply from the last assistant turn.
+        const lastAssistant = [...newMessages].reverse().find((m) => m.role === "assistant");
+        let reply = "";
+        if (lastAssistant && Array.isArray(lastAssistant.content)) {
+          reply = lastAssistant.content
+            .filter((b): b is Extract<AnthropicBlock, { type: "text" }> => b.type === "text")
+            .map((b) => b.text)
+            .join("")
+            .trim();
+        }
+        if (!reply) reply = "Done.";
 
-  return NextResponse.json({
-    reply,
-    newMessages,
-    proposal,
-    agentMemory: memoryUpdated ? property.agentMemory : undefined,
-    usages,
+        send({
+          type: "done",
+          reply,
+          newMessages,
+          proposal,
+          agentMemory: memoryUpdated ? property.agentMemory : undefined,
+          usages,
+          debug: { ...debug, usages, durationMs: Date.now() - debug.startedAt },
+        });
+      } catch (err) {
+        const status = err instanceof ClaudeApiError ? err.status : 500;
+        const message = err instanceof Error ? err.message : "Unknown error";
+        // Surface whatever debug trace we gathered before the failure.
+        send({ type: "error", error: message, status, debug: { ...debug, usages, durationMs: Date.now() - debug.startedAt } });
+      } finally {
+        controller.close();
+      }
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "application/x-ndjson; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+    },
   });
 }

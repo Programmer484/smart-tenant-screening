@@ -3,10 +3,9 @@
 import React, { useState, useRef, useId } from "react";
 import {
   LandlordField,
-  validateLandlordFieldLabel,
   validateEnumOptions,
 } from "@/lib/landlord-field";
-import { generateId } from "@/lib/id-utils";
+import { labelToId, uniqueId } from "@/lib/id-utils";
 import {
   ValueKindSelect,
   InlineDeleteButton,
@@ -21,6 +20,7 @@ function FieldRow({
   total,
   onChange,
   onDelete,
+  onArchiveToggle,
   onMoveUp,
   onMoveDown,
   action,
@@ -31,6 +31,7 @@ function FieldRow({
   total: number;
   onChange: (updated: LandlordField) => void;
   onDelete: () => void;
+  onArchiveToggle: () => void;
   onMoveUp: () => void;
   onMoveDown: () => void;
   action?: React.ReactNode;
@@ -38,8 +39,11 @@ function FieldRow({
 }) {
   const uid = useId();
   const [touched, setTouched] = useState(false);
+  // The name (and thus id) is editable only while the field is brand new — once
+  // committed it is fixed, because stored answers are keyed by field id. To
+  // retire a field, archive it instead of renaming.
+  const [isNew, setIsNew] = useState(!!(field as { _isNew?: boolean })._isNew);
   const emptyLabelError = touched && !field.label.trim() ? "Label is required" : null;
-  const labelError = !emptyLabelError && field.label ? validateLandlordFieldLabel(field.label) : null;
   const duplicateLabelError = field.label.trim() &&
     siblings.filter(f => f.label.trim().toLowerCase() === field.label.trim().toLowerCase()).length > 1
     ? "Field name must be unique" : null;
@@ -47,20 +51,34 @@ function FieldRow({
 
   const labelBeforeEdit = useRef(field.label);
 
-  function handleLabelBlur() {
-    if (duplicateLabelError || emptyLabelError) {
-      if (!labelBeforeEdit.current.trim() && !field.permanent) {
-        onDelete();
-        return;
-      }
-      onChange({ ...field, label: labelBeforeEdit.current });
-    } else {
-      labelBeforeEdit.current = field.label;
+  function handleNameChange(label: string) {
+    onChange({ ...field, label, id: labelToId(label) });
+  }
+
+  function handleNameBlur() {
+    setTouched(true);
+    const label = field.label.trim();
+    if (!label) {
+      if (!field.permanent) onDelete();
+      return;
     }
+    if (duplicateLabelError) {
+      // Revert to the last good name; never strip _isNew on a failed commit.
+      onChange({ ...field, label: labelBeforeEdit.current, id: labelToId(labelBeforeEdit.current) });
+      return;
+    }
+    // Commit: resolve any id collision, then freeze the name (drop _isNew).
+    const otherIds = siblings.filter((s) => s !== field).map((s) => s.id);
+    const finalId = uniqueId(labelToId(label), otherIds);
+    const next = { ...field, label, id: finalId } as LandlordField & { _isNew?: boolean };
+    delete next._isNew;
+    onChange(next);
+    labelBeforeEdit.current = label;
+    setIsNew(false);
   }
 
   return (
-    <div className="flex gap-3 rounded-xl border border-foreground/10 bg-background p-3 shadow-sm">
+    <div className={`flex gap-3 rounded-xl border border-foreground/10 bg-background p-3 shadow-sm ${field.archived ? "opacity-55" : ""}`}>
       {/* Reorder controls */}
       <div className="flex flex-col items-center gap-0.5 pt-1 text-foreground/30">
         {field.permanent ? (
@@ -96,18 +114,30 @@ function FieldRow({
       {/* Field content */}
       <div className="flex flex-1 flex-col gap-2">
         <div>
-          <input
-            id={`${uid}-label`}
-            type="text"
-            value={field.label}
-            onChange={(e) => onChange({ ...field, label: e.target.value })}
-            onFocus={() => { labelBeforeEdit.current = field.label; }}
-            onBlur={() => { setTouched(true); handleLabelBlur(); }}
-            placeholder="Question or label for this field…"
-            className={`w-full ${textInputCls} ${emptyLabelError ? "border-red-400 focus:border-red-400 focus:ring-red-400/20" : ""}`}
-          />
+          {isNew && !field.permanent ? (
+            <input
+              id={`${uid}-label`}
+              type="text"
+              value={field.label}
+              onChange={(e) => handleNameChange(e.target.value)}
+              onFocus={() => { labelBeforeEdit.current = field.label; }}
+              onBlur={handleNameBlur}
+              placeholder="Question or label for this field…"
+              autoFocus
+              className={`w-full ${textInputCls} ${emptyLabelError ? "border-red-400 focus:border-red-400 focus:ring-red-400/20" : ""}`}
+            />
+          ) : (
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-foreground">{field.label}</span>
+              <code className="font-mono text-[11px] text-foreground/35">{field.id}</code>
+              {field.archived && (
+                <span className="rounded-full bg-foreground/10 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-foreground/45">
+                  Archived
+                </span>
+              )}
+            </div>
+          )}
           {emptyLabelError && <p className="mt-1 text-xs text-red-500">{emptyLabelError}</p>}
-          {labelError && <p className="mt-1 text-xs text-red-500">{labelError}</p>}
           {duplicateLabelError && <p className="mt-1 text-xs text-red-500">{duplicateLabelError}</p>}
         </div>
 
@@ -174,7 +204,20 @@ function FieldRow({
       {field.permanent ? (
         <LockBadge />
       ) : (
-        <InlineDeleteButton onClick={onDelete} ariaLabel="Delete field" />
+        <div className="flex shrink-0 flex-col items-center">
+          <button
+            type="button"
+            onClick={onArchiveToggle}
+            aria-label={field.archived ? "Unarchive field" : "Archive field"}
+            title={field.archived ? "Unarchive — make visible to the AI again" : "Archive — hide from the AI and field picker, keep stored answers"}
+            className="mt-1 rounded-lg p-1.5 text-foreground/25 transition-colors hover:bg-foreground/5 hover:text-foreground/60"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden>
+              <path d="M2 4.5h12M3.5 4.5V13a1 1 0 001 1h7a1 1 0 001-1V4.5M2 2.5h12v2H2zM6.5 8h3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+          <InlineDeleteButton onClick={onDelete} ariaLabel="Delete field" />
+        </div>
       )}
     </div>
   );
@@ -204,6 +247,12 @@ export default function LandlordFieldsSection({
     onChange(fields.filter((_, i) => i !== index));
   }
 
+  function handleArchiveToggle(index: number) {
+    const field = fields[index];
+    if (field?.permanent) return;
+    handleChange(index, { ...field, archived: !field.archived });
+  }
+
   function handleMoveUp(index: number) {
     if (index === 0) return;
     if (fields[index - 1]?.permanent) return;
@@ -231,6 +280,7 @@ export default function LandlordFieldsSection({
               total={fields.length}
               onChange={(updated) => handleChange(i, updated)}
               onDelete={() => handleDelete(i)}
+              onArchiveToggle={() => handleArchiveToggle(i)}
               onMoveUp={() => handleMoveUp(i)}
               onMoveDown={() => handleMoveDown(i)}
               action={fieldAction && field.id ? fieldAction(field) : undefined}
@@ -241,7 +291,7 @@ export default function LandlordFieldsSection({
       )}
       <button
         type="button"
-        onClick={() => onChange([...fields, { id: generateId(), label: "", value_kind: "text" } as LandlordField])}
+        onClick={() => onChange([...fields, { id: "", label: "", value_kind: "text", _isNew: true } as unknown as LandlordField])}
         className="self-start rounded-lg border border-dashed border-foreground/20 px-4 py-2 text-sm text-foreground/50 transition-colors hover:border-foreground/40 hover:text-foreground/70"
       >
         + Add field

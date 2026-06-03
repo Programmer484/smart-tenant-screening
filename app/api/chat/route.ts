@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { LandlordField } from "@/lib/landlord-field";
 import type { Question } from "@/lib/question";
-import type { AiInstructions, PropertyLinks, PropertyVariable } from "@/lib/property";
+import type { PropertyLinks, PropertyVariable } from "@/lib/property";
 import { resolveAiInstructions, DEFAULT_LINKS } from "@/lib/property";
 import { createServiceClient } from "@/lib/supabase/service";
 import { isValidExtraction, walkTree, buildSystemPrompt } from "@/lib/chat-engine";
@@ -150,41 +150,48 @@ export async function POST(req: Request) {
   // Landlord attribution for usage tracking. propertyId is the only path to user_id.
   const landlordId = propertyId ? await resolveLandlordForProperty(propertyId) : null;
 
+  const skipExtraction = rec.skipExtraction === true;
+
   // ── PHASE 1: Extract fields ──
 
   const extractSystem = buildSystemPrompt(title, description, fields, questions, answers, ai, variables);
 
-  let extractData;
-  try {
-    extractData = await callClaude(key, {
-      system: extractSystem + "\n\nYour only job right now is to extract field values from the applicant's LATEST message into the FIELD SCHEMA. Only use field IDs from the schema. If a value was implied earlier but not yet extracted, extract it now. Set message_relevant based on whether the latest user message (not earlier ones) is related to this rental application. Do not write a reply.",
-      messages,
-      tools: [EXTRACT_TOOL],
-      tool_choice: { type: "tool", name: "extract_fields" },
-    });
-  } catch (err) {
-    if (err instanceof ClaudeApiError) {
-      return NextResponse.json({ error: err.message }, { status: err.status });
+  let rawExtracted: { fieldId: string; value: string }[] = [];
+  let messageRelevant = true;
+
+  if (!skipExtraction) {
+    let extractData;
+    try {
+      extractData = await callClaude(key, {
+        system: extractSystem + "\n\nYour only job right now is to extract field values from the applicant's LATEST message into the FIELD SCHEMA. Only use field IDs from the schema. If a value was implied earlier but not yet extracted, extract it now. Set message_relevant based on whether the latest user message (not earlier ones) is related to this rental application. Do not write a reply.",
+        messages,
+        tools: [EXTRACT_TOOL],
+        tool_choice: { type: "tool", name: "extract_fields" },
+      });
+    } catch (err) {
+      if (err instanceof ClaudeApiError) {
+        return NextResponse.json({ error: err.message }, { status: err.status });
+      }
+      throw err;
     }
-    throw err;
+
+    if (landlordId && extractData.usage) {
+      void recordAnthropicUsage({
+        userId: landlordId,
+        propertyId,
+        source: "tenant_chat",
+        model: ai.tenantChatModel === "high" ? MODEL : SONNET_MODEL,
+        usage: extractData.usage,
+        metadata: { phase: "extract", sessionId },
+      });
+    }
+
+    const extractBlock = extractData.content?.find((b) => b.type === "tool_use");
+    const extractInput = (extractBlock && extractBlock.type === "tool_use" ? extractBlock.input : undefined) as { extracted?: Extraction[]; message_relevant?: boolean } | undefined;
+
+    rawExtracted    = Array.isArray(extractInput?.extracted) ? extractInput.extracted : [];
+    messageRelevant = extractInput?.message_relevant !== false;
   }
-
-  if (landlordId && extractData.usage) {
-    void recordAnthropicUsage({
-      userId: landlordId,
-      propertyId,
-      source: "tenant_chat",
-      model: ai.tenantChatModel === "high" ? MODEL : SONNET_MODEL,
-      usage: extractData.usage,
-      metadata: { phase: "extract", sessionId },
-    });
-  }
-
-  const extractBlock = extractData.content?.find((b) => b.type === "tool_use");
-  const extractInput = (extractBlock && extractBlock.type === "tool_use" ? extractBlock.input : undefined) as { extracted?: Extraction[]; message_relevant?: boolean } | undefined;
-
-  const rawExtracted    = Array.isArray(extractInput?.extracted) ? extractInput.extracted : [];
-  const messageRelevant = extractInput?.message_relevant !== false;
 
   // ── Validate extractions ──
 
@@ -195,6 +202,24 @@ export async function POST(req: Request) {
     if (!isValidExtraction(ex.value, field.value_kind, field.options)) {
       console.warn(`[chat] Dropped invalid extraction: ${ex.fieldId}="${ex.value}" (expected ${field.value_kind})`);
       continue;
+    }
+    if (field.value_kind === "date") {
+      const parsed = Date.parse(ex.value);
+      if (!isNaN(parsed)) {
+        const date = new Date(parsed);
+        const isISO = ex.value.includes("T") || ex.value.includes("Z");
+        if (!isISO) {
+          const yyyy = date.getFullYear();
+          const mm = String(date.getMonth() + 1).padStart(2, "0");
+          const dd = String(date.getDate()).padStart(2, "0");
+          ex.value = `${yyyy}-${mm}-${dd}`;
+        } else {
+          const yyyy = date.getUTCFullYear();
+          const mm = String(date.getUTCMonth() + 1).padStart(2, "0");
+          const dd = String(date.getUTCDate()).padStart(2, "0");
+          ex.value = `${yyyy}-${mm}-${dd}`;
+        }
+      }
     }
     extracted.push(ex);
   }
@@ -367,6 +392,8 @@ export async function POST(req: Request) {
     reply,
     extracted,
     sessionStatus,
+    pendingFields: nextQuestion ? nextQuestion.fieldIds.filter((fid) => mergedAnswers[fid] === undefined).map((fid) => fields.find((f) => f.id === fid)).filter(Boolean) : [],
+    pendingQuestionText: nextQuestion ? nextQuestion.text : null,
     debugInfo: {
       sessionStatus,
       offTopicCount,

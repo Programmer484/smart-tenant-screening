@@ -1,6 +1,7 @@
 import type { AnthropicBlock } from "@/lib/anthropic";
 import type { LandlordField } from "@/lib/landlord-field";
 import type { Question } from "@/lib/question";
+import { computeLabel } from "@/lib/question";
 import type { AiInstructions, PropertyLinks, PropertyVariable } from "@/lib/property";
 import { resolveAiInstructions } from "@/lib/property";
 
@@ -52,6 +53,7 @@ export const UPDATE_MEMORY_TOOL = {
 
 export function buildSystemBlocks(property: Property, route?: string) {
   const fieldsBlock = property.fields
+    .filter((f) => !f.archived)
     .map((f) => {
       const label = f.label ? ` "${f.label}"` : "";
       const opts = f.options?.length ? ` [${f.options.join("|")}]` : "";
@@ -63,18 +65,26 @@ export function buildSystemBlocks(property: Property, route?: string) {
     .map((v) => `${v.id}:${v.value_kind ?? "text"}=${v.value} "${v.label}"`)
     .join("\n");
 
-  function summarizeQuestions(qs: Question[], depth = 0): string {
-    return qs
-      .map((q) => {
+  function summarizeQuestions(qs: Question[], parentIndices: number[] = [], startIdx = 0): string {
+    const sorted = [...qs].sort((a, b) => a.sort_order - b.sort_order);
+    return sorted
+      .map((q, i) => {
+        const myIndices = [...parentIndices, startIdx + i];
+        const depth = myIndices.length - 1;
         const indent = "  ".repeat(depth);
         const recap = q.recapture ? " (recap)" : "";
-        const head = `${indent}${q.id}: "${q.text}" [${q.fieldIds.join(",")}]${recap}`;
+        const label = computeLabel(myIndices);
+        const head = `${indent}${label} (id: ${q.id}): "${q.text}" [${q.fieldIds.join(",")}]${recap}`;
         if (q.branches.length === 0) return head;
+        const followupBranches = q.branches.filter((b) => b.outcome === "followups");
+        let nextIdx = 0;
         const branchLines = q.branches.map((b) => {
           const msg = b.customMessage ? ` "${b.customMessage}"` : "";
-          const subs = b.outcome === "followups" && b.subQuestions.length
-            ? "\n" + summarizeQuestions(b.subQuestions, depth + 1)
-            : "";
+          let subs = "";
+          if (b.outcome === "followups" && b.subQuestions.length) {
+            subs = "\n" + summarizeQuestions(b.subQuestions, myIndices, nextIdx);
+            nextIdx += b.subQuestions.length;
+          }
           return `${indent}  if ${b.condition.fieldId}${b.condition.operator}${b.condition.value} → ${b.outcome}${msg}${subs}`;
         });
         return [head, ...branchLines].join("\n");

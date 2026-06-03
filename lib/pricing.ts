@@ -3,6 +3,7 @@
  * Update here when models change or Anthropic adjusts list prices.
  */
 export const ANTHROPIC_PRICING: Record<string, { input: number; cacheWrite: number; cacheRead: number; output: number }> = {
+  "claude-opus-4-8": { input: 15.0, cacheWrite: 18.75, cacheRead: 1.5, output: 75.0 },
   "claude-opus-4-7": { input: 15.0, cacheWrite: 18.75, cacheRead: 1.5, output: 75.0 },
   "claude-sonnet-4-6": { input: 3.0, cacheWrite: 3.75, cacheRead: 0.3, output: 15.0 },
   "claude-haiku-4-5": { input: 1.0, cacheWrite: 1.25, cacheRead: 0.1, output: 5.0 },

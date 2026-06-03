@@ -27,11 +27,10 @@ export function FieldPickerPopover({
   anchorRect: DOMRect | null;
   fields: LandlordField[];
   selectedIds: string[];
-  /** Fields claimed by another question. They render with a lock icon and
-   *  cannot be selected from this picker. Already-selected fields are exempt
-   *  (you can always unlink yourself). */
+  /** Fields claimed by another question. They render in a separate section
+   *  but are now selectable for recapture flows. */
   lockedFieldIds?: Set<string>;
-  /** Tooltip text shown on locked rows. Defaults to a generic message. */
+  /** Tooltip text shown on used rows. Defaults to a generic message. */
   lockedReason?: string;
   onChange: (next: string[]) => void;
   onClose: () => void;
@@ -72,10 +71,14 @@ export function FieldPickerPopover({
     const q = query.trim().toLowerCase();
     const selected = new Set(selectedIds);
 
+    // Archived fields aren't pickable, but stay visible if already linked so
+    // they can be deselected.
+    const pickable = fields.filter((f) => !f.archived || selected.has(f.id));
+
     // Inject missing fields as error rows so they can be deselected
     const missingIds = selectedIds.filter((id) => !fields.some((f) => f.id === id));
     const allFields = [
-      ...fields,
+      ...pickable,
       ...missingIds.map((id) => ({ id, label: `Missing: ${id}`, value_kind: "error" as const })),
     ];
 
@@ -105,10 +108,9 @@ export function FieldPickerPopover({
   if (!open || !anchorRect) return null;
 
   const selected = new Set(selectedIds);
-  const lockMsg = lockedReason ?? "Already linked to another question — unlink it there first.";
+  const lockMsg = lockedReason ?? "Used by another question.";
   const toggle = (id: string) => {
     const isSelected = selected.has(id);
-    if (!isSelected && lockedFieldIds?.has(id)) return; // hard block — row is locked by another question
     const next = isSelected ? selectedIds.filter((x) => x !== id) : [...selectedIds, id];
     onChange(next);
   };
@@ -145,7 +147,7 @@ export function FieldPickerPopover({
           <div className="flex flex-col">
             {visibleFields.map((f, i) => {
               const isSelected = selected.has(f.id);
-              const isLocked = !isSelected && (lockedFieldIds?.has(f.id) ?? false);
+              const isUsedElsewhere = !isSelected && (lockedFieldIds?.has(f.id) ?? false);
               const showLockedHeader = i === firstLockedIdx && firstLockedIdx > 0;
               return (
                 <div key={f.id} className="contents">
@@ -159,14 +161,13 @@ export function FieldPickerPopover({
                   )}
                   <button
                     type="button"
-                    disabled={isLocked}
                     onClick={() => toggle(f.id)}
-                    title={isLocked ? lockMsg : f.id}
+                    title={isUsedElsewhere ? lockMsg : f.id}
                     className={`group flex items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
                       isSelected
                         ? "bg-teal-50"
-                        : isLocked
-                          ? "cursor-not-allowed opacity-60"
+                        : isUsedElsewhere
+                          ? "hover:bg-black/5"
                           : "hover:bg-black/5"
                     }`}
                   >
@@ -174,9 +175,7 @@ export function FieldPickerPopover({
                       className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
                         isSelected
                           ? "border-teal-700 bg-teal-700 text-white"
-                          : isLocked
-                            ? "border-black/10 bg-foreground/5"
-                            : "border-black/15 bg-white"
+                          : "border-black/15 bg-white"
                       }`}
                       aria-hidden
                     >
@@ -186,7 +185,7 @@ export function FieldPickerPopover({
                         </svg>
                       )}
                     </span>
-                    <span className={`flex-1 truncate text-xs ${isLocked ? "text-foreground/40" : "text-foreground"}`}>
+                    <span className={`flex-1 truncate text-xs ${isUsedElsewhere ? "text-foreground/60" : "text-foreground"}`}>
                       {f.label || f.id}
                     </span>
                     <span
@@ -196,11 +195,10 @@ export function FieldPickerPopover({
                     >
                       {f.value_kind}
                     </span>
-                    {isLocked && (
-                      <span className="shrink-0 text-foreground/45" aria-label="Locked — used elsewhere">
-                        <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
-                          <rect x="2.5" y="5" width="7" height="5" rx="1" stroke="currentColor" strokeWidth="1.2" />
-                          <path d="M4 5V3.5a2 2 0 014 0V5" stroke="currentColor" strokeWidth="1.2" />
+                    {isUsedElsewhere && (
+                      <span className="shrink-0 text-foreground/35" aria-label="Used elsewhere">
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
                         </svg>
                       </span>
                     )}

@@ -5,7 +5,8 @@ import { toast } from "sonner";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import TextareaAutosize from "react-textarea-autosize";
-import type { Proposal } from "@/app/components/RuleProposalModal";
+import { type Proposal } from "@/app/components/RuleProposalModal";
+import type { AgentDebugTrace } from "@/lib/agent-debug";
 import type { Question } from "@/lib/question";
 import type { LandlordField } from "@/lib/landlord-field";
 import type { AiInstructions, PropertyLinks, PropertyVariable } from "@/lib/property";
@@ -17,6 +18,26 @@ type Block =
   | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean };
 
 type Message = { role: "user" | "assistant"; content: string | Block[] };
+
+// API proposal payload (uses `questions`, which maps to Proposal.proposedQuestions).
+type AgentProposalPayload = {
+  newFields?: Proposal["newFields"];
+  fieldUpdates?: Proposal["fieldUpdates"];
+  deletedFieldIds?: Proposal["deletedFieldIds"];
+  questions?: Proposal["proposedQuestions"];
+  deletedQuestionIds?: Proposal["deletedQuestionIds"];
+  variables?: Proposal["variables"];
+  deletedVariableIds?: Proposal["deletedVariableIds"];
+  links?: Proposal["links"];
+  aiInstructions?: Proposal["aiInstructions"];
+  notesToUser?: Proposal["notesToUser"];
+};
+
+// NDJSON events streamed from /api/property-agent.
+type AgentStreamEvent =
+  | { type: "phase"; phase: string }
+  | { type: "done"; reply?: string; newMessages?: Message[]; proposal?: AgentProposalPayload | null; agentMemory?: string; debug?: AgentDebugTrace }
+  | { type: "error"; error?: string; status?: number; debug?: AgentDebugTrace };
 
 type Property = {
   title: string;
@@ -32,7 +53,15 @@ type Property = {
 type Props = {
   propertyId: string;
   property: Property;
-  onProposal: (proposal: Proposal) => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** Pending proposal, lifted to the page so it can be reviewed in a modal. */
+  pendingProposal: Proposal | null;
+  onPendingProposalChange: (proposal: Proposal | null) => void;
+  /** Re-open the proposal review modal for the current pending proposal. */
+  onReviewProposal: () => void;
+  /** Latest turn's debug trace, surfaced in the property Debug tab. */
+  onDebugTrace: (trace: AgentDebugTrace) => void;
   onMemoryChange: (next: string) => void;
   onAiInstructionsChange: (next: AiInstructions) => void;
 };
@@ -89,12 +118,13 @@ const MD_COMPONENTS = {
   ),
 };
 
-export default function PropertyAgentChat({ propertyId, property, onProposal, onMemoryChange, onAiInstructionsChange }: Props) {
-  const [open, setOpen] = useState(false);
+export default function PropertyAgentChat({ propertyId, property, open, onOpenChange, pendingProposal, onPendingProposalChange, onReviewProposal, onDebugTrace, onMemoryChange, onAiInstructionsChange }: Props) {
   const [view, setView] = useState<"chat" | "settings">("chat");
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [loadingText, setLoadingText] = useState("Thinking…");
+
   const [isRecording, setIsRecording] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
@@ -104,9 +134,24 @@ export default function PropertyAgentChat({ propertyId, property, onProposal, on
   const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
+  // True once the server signals it has entered the (slow) generation phase, so
+  // the generic loading-text timer doesn't overwrite the "Generating proposal" notice.
+  const generatingRef = useRef(false);
+
   useEffect(() => {
     if (open) bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, open, loading]);
+  }, [messages, open, loading, pendingProposal]);
+
+  useEffect(() => {
+    if (!loading) {
+      setLoadingText("Thinking…");
+      return;
+    }
+    // Generic escalation only. The "Generating proposal" message is driven by an
+    // actual phase event from the server (see send()), not a blind timer.
+    const t1 = setTimeout(() => { if (!generatingRef.current) setLoadingText("Analyzing request…"); }, 2500);
+    return () => clearTimeout(t1);
+  }, [loading]);
 
   async function send() {
     const text = input.trim();
@@ -117,17 +162,58 @@ export default function PropertyAgentChat({ propertyId, property, onProposal, on
     const nextHistory = [...messages, userMessage];
     setMessages(nextHistory);
     setLoading(true);
+    generatingRef.current = false;
 
     try {
       const res = await fetch("/api/property-agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ propertyId, property, messages: nextHistory }),
+        body: JSON.stringify({ propertyId, property, messages: nextHistory, pendingProposal }),
       });
-      const data = await res.json();
-      if (!res.ok || data.error) {
-        toast.error(data.error ?? "Agent error");
-        // Roll back the user message so it's not stuck in failed state
+
+      // Pre-stream failures (auth/validation) come back as plain JSON.
+      if (!res.ok || !res.body) {
+        const errBody = await res.json().catch(() => ({} as { error?: string }));
+        toast.error(errBody.error ?? "Agent error");
+        setMessages(messages);
+        setInput(text);
+        return;
+      }
+
+      // Read NDJSON phase events; a "generating" phase flips the loading notice,
+      // and the final "done" event carries the payload.
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let data: Extract<AgentStreamEvent, { type: "done" }> | null = null;
+      let streamError: string | null = null;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let nl: number;
+        while ((nl = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, nl).trim();
+          buffer = buffer.slice(nl + 1);
+          if (!line) continue;
+          let evt: AgentStreamEvent;
+          try { evt = JSON.parse(line) as AgentStreamEvent; } catch { continue; }
+          if (evt.type === "phase" && evt.phase === "generating") {
+            generatingRef.current = true;
+            setLoadingText("Generating proposal (this can take up to 20 seconds)…");
+          } else if (evt.type === "done") {
+            data = evt;
+            if (evt.debug) onDebugTrace(evt.debug);
+          } else if (evt.type === "error") {
+            streamError = evt.error ?? "Agent error";
+            if (evt.debug) onDebugTrace(evt.debug);
+          }
+        }
+      }
+
+      if (streamError || !data) {
+        toast.error(streamError ?? "Agent error");
         setMessages(messages);
         setInput(text);
         return;
@@ -138,7 +224,8 @@ export default function PropertyAgentChat({ propertyId, property, onProposal, on
       setMessages([...messages, userMessage, ...newMessages]);
 
       if (data.proposal) {
-        onProposal({
+        // A new/updated proposal: store it (which reopens the review modal).
+        onPendingProposalChange({
           newFields: data.proposal.newFields ?? [],
           fieldUpdates: data.proposal.fieldUpdates ?? [],
           deletedFieldIds: data.proposal.deletedFieldIds ?? [],
@@ -150,6 +237,10 @@ export default function PropertyAgentChat({ propertyId, property, onProposal, on
           aiInstructions: data.proposal.aiInstructions,
           notesToUser: data.proposal.notesToUser,
         });
+      } else if (pendingProposal) {
+        // No new proposal this turn, but an unapplied draft still exists — resurface
+        // the review modal so the draft never gets lost behind the chat.
+        onReviewProposal();
       }
       if (typeof data.agentMemory === "string") {
         onMemoryChange(data.agentMemory);
@@ -264,7 +355,7 @@ export default function PropertyAgentChat({ propertyId, property, onProposal, on
               </button>
               <button
                 type="button"
-                onClick={() => setOpen(false)}
+                onClick={() => onOpenChange(false)}
                 className="rounded p-1 text-foreground/40 hover:bg-black/5 hover:text-foreground"
                 aria-label="Close"
               >
@@ -275,21 +366,30 @@ export default function PropertyAgentChat({ propertyId, property, onProposal, on
             </div>
           </div>
 
+          {/* Persistent reminder that an unapplied draft is waiting for review. */}
+          {pendingProposal && (
+            <button
+              type="button"
+              onClick={onReviewProposal}
+              className="flex items-center gap-2 border-b border-teal-200 bg-teal-50 px-4 py-2 text-left text-xs font-medium text-teal-800 transition-colors hover:bg-teal-100"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+                <path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 17l-6.2 4.3 2.4-7.4L2 9.4h7.6L12 2z" />
+              </svg>
+              You have a pending draft — review &amp; apply
+              <span className="ml-auto text-teal-600">→</span>
+            </button>
+          )}
+
           {view === "settings" ? (
             <>
               <div className="flex-1 overflow-y-auto p-4 space-y-6">
                 <div className="space-y-3">
                   <h4 className="text-sm font-medium text-foreground/80">Property Memory</h4>
-                  <p className="text-xs text-foreground/55">
-                    Notes the assistant reads on every turn for this property. It can append here when you share durable facts.
-                  </p>
                   <textarea
                     value={property.agentMemory}
                     onChange={(e) => onMemoryChange(e.target.value)}
-                    placeholder="(empty)
-e.g. — Building HOA does not allow pets of any kind.
-— Parking is $150/mo extra, not included in rent.
-— Landlord prefers concise question wording."
+                    placeholder=""
                     className="h-32 w-full resize-none rounded-lg border border-foreground/10 bg-[#f7f9f8] px-3 py-2 font-mono text-xs leading-relaxed text-foreground placeholder:text-foreground/35 focus:border-teal-700/50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/15"
                   />
                   <div className="text-[10px] text-foreground/45 text-right">{property.agentMemory.length} chars</div>
@@ -299,7 +399,7 @@ e.g. — Building HOA does not allow pets of any kind.
                   <h4 className="text-sm font-medium text-foreground/80">AI Capabilities</h4>
                   <div className="space-y-3">
                     <div className="flex flex-col gap-1">
-                      <label className="text-xs font-semibold text-foreground/75">Property Q&A and Audit Effort</label>
+                      <label className="text-xs font-semibold text-foreground/75">Q&A and Audit Effort</label>
                       <select
                         value={property.aiInstructions.auditModel ?? "normal"}
                         onChange={(e) => onAiInstructionsChange({ ...property.aiInstructions, auditModel: e.target.value as "normal" | "high" })}
@@ -308,12 +408,6 @@ e.g. — Building HOA does not allow pets of any kind.
                         <option value="normal">Normal</option>
                         <option value="high">High</option>
                       </select>
-                      <p className="text-[10px] text-foreground/50">
-                        Controls the model used when you ask questions about your configuration or request an audit for gaps.
-                        {property.aiInstructions.auditModel === "high" 
-                          ? " (Opus: Deeper analysis, pricier)" 
-                          : " (Sonnet: Fast and cost-effective)"}
-                      </p>
                     </div>
                     <div className="flex flex-col gap-1">
                       <label className="text-xs font-semibold text-foreground/75">Property Editing Effort</label>
@@ -325,12 +419,6 @@ e.g. — Building HOA does not allow pets of any kind.
                         <option value="normal">Normal</option>
                         <option value="high">High</option>
                       </select>
-                      <p className="text-[10px] text-foreground/50">
-                        Controls the model used when you command the AI to add, edit, or delete items in your screening flow.
-                        {property.aiInstructions.generationModel === "high" 
-                          ? " (Opus: Excellent for writing complex schemas)" 
-                          : " (Sonnet: Perfect for standard modifications)"}
-                      </p>
                     </div>
                     <div className="flex flex-col gap-1">
                       <label className="text-xs font-semibold text-foreground/75">Tenant Chat Effort</label>
@@ -342,19 +430,6 @@ e.g. — Building HOA does not allow pets of any kind.
                         <option value="normal">Normal</option>
                         <option value="high">High</option>
                       </select>
-                      <p className="text-[10px] text-foreground/50">
-                        Controls the model that talks to the tenant during their screening flow.
-                        {property.aiInstructions.tenantChatModel === "high" 
-                          ? " (Opus: Deeper conversational replies, pricier)" 
-                          : " (Sonnet: Extremely fast and cost-effective)"}
-                      </p>
-                    </div>
-                    
-                    <div className="mt-4 rounded-lg bg-teal-50 p-3 border border-teal-100">
-                      <p className="text-[10px] text-teal-800 leading-relaxed">
-                        <strong className="block mb-1">How routing works:</strong>
-                        General platform questions (&quot;How do I share a link?&quot;) and simple chat (&quot;Hi&quot;) are always routed to our blazing-fast Haiku model for nearly zero cost. The selected effort models above are only invoked when you need actual work done on your property!
-                      </p>
                     </div>
                   </div>
                 </div>
@@ -417,7 +492,7 @@ e.g. — Building HOA does not allow pets of any kind.
             {loading && (
               <div className="flex justify-start">
                 <div className="rounded-xl bg-[#f7f9f8] px-3 py-2 text-sm text-foreground/40">
-                  Thinking…
+                  {loadingText}
                 </div>
               </div>
             )}
@@ -486,7 +561,7 @@ e.g. — Building HOA does not allow pets of any kind.
       ) : (
         <button
           type="button"
-          onClick={() => setOpen(true)}
+          onClick={() => onOpenChange(true)}
           aria-label="Open property assistant"
           className="flex h-12 w-12 items-center justify-center rounded-full bg-teal-700 text-white shadow-lg transition-transform hover:scale-105 hover:bg-teal-800"
         >

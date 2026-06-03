@@ -4,6 +4,7 @@ import { useMemo, useRef, useState, useEffect, Fragment } from "react";
 import { FieldPickerPopover } from "@/app/components/FieldPickerPopover";
 import { VariablePickerPopover } from "@/app/components/VariablePickerPopover";
 import type { Question, Branch, BranchOutcome } from "@/lib/question";
+import { computeLabel } from "@/lib/question";
 import type { LandlordField } from "@/lib/landlord-field";
 import { OPERATORS_BY_KIND, defaultOperatorForKind, defaultValueForKind } from "@/lib/landlord-rule";
 import type { PropertyVariable } from "@/lib/property";
@@ -28,20 +29,6 @@ type TreeItem = {
 };
 
 // ─── Utilities ───────────────────────────────────────────────────────────────
-
-function toRoman(n: number): string {
-  const map: [number, string][] = [
-    [1000,"m"],[900,"cm"],[500,"d"],[400,"cd"],[100,"c"],[90,"xc"],
-    [50,"l"],[40,"xl"],[10,"x"],[9,"ix"],[5,"v"],[4,"iv"],[1,"i"],
-  ];
-  return map.reduce((s, [v, r]) => { while (n >= v) { s += r; n -= v; } return s; }, "");
-}
-
-function computeLabel(indices: number[]): string {
-  if (indices.length === 1) return `Q${indices[0] + 1}`;
-  if (indices.length === 2) return `Q${indices[0] + 1}${String.fromCharCode(97 + indices[1])}`;
-  return `Q${indices[0] + 1}${String.fromCharCode(97 + indices[1])}.${toRoman(indices[2] + 1)}`;
-}
 
 function pathsEqual(a: NavPath, b: NavPath) {
   return (
@@ -174,20 +161,22 @@ const OUTCOME_CFG: Record<BranchOutcome, OutcomeCfg> = {
 function ExpressionOverlay({ text, variables, fields }: { text: string; variables: PropertyVariable[]; fields?: LandlordField[] }) {
   const parts: { kind: "text" | "var" | "field"; content: string; label?: string }[] = [];
   let last = 0;
-  const re = /(\{\{([a-zA-Z_][a-zA-Z0-9_]*)\}\})|(\b[a-zA-Z_][a-zA-Z0-9_]*\b)/g;
+  const re = /(\{\{([a-zA-Z_][a-zA-Z0-9_]*)(?:\s*([+\-*])\s*(\d+(?:\.\d+)?))?\}\})|(\b[a-zA-Z_][a-zA-Z0-9_]*\b)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     const match = m;
     if (match.index > last) parts.push({ kind: "text", content: text.slice(last, match.index) });
     if (match[1]) {
       const v = variables.find((x) => x.id === match[2]);
-      parts.push({ kind: "var", content: match[1], label: v ? v.label : match[2] });
-    } else if (match[3] && fields) {
-      const f = fields.find((x) => x.id === match[3]);
+      const base = v ? v.label : match[2];
+      const label = match[3] ? `${base} ${match[3]} ${match[4]}` : base;
+      parts.push({ kind: "var", content: match[1], label });
+    } else if (match[5] && fields) {
+      const f = fields.find((x) => x.id === match[5]);
       if (f) {
-        parts.push({ kind: "field", content: match[3], label: f.label || match[3] });
+        parts.push({ kind: "field", content: match[5], label: f.label || match[5] });
       } else {
-        parts.push({ kind: "text", content: match[3] });
+        parts.push({ kind: "text", content: match[5] });
       }
     } else {
       parts.push({ kind: "text", content: match[0] });

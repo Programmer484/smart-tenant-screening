@@ -11,10 +11,10 @@ import { DEFAULT_AI_INSTRUCTIONS, DEFAULT_LINKS, resolveAiInstructions } from "@
 import { validatePublishableProperty, type PublishValidationIssue } from "@/lib/property-validation";
 import type { LandlordField } from "@/lib/landlord-field";
 import type { Question } from "@/lib/question";
+import type { Persona } from "@/lib/property";
 import RulesSummary from "@/app/components/RulesSummary";
 import FlowEditor from "@/app/components/FlowEditor";
 import { PropertyEditorSkeleton } from "@/app/components/Skeleton";
-import { ConfirmDialog } from "@/app/components/ConfirmDialog";
 import { DeleteFieldDialog } from "@/app/components/DeleteFieldDialog";
 import { DeleteVariableDialog } from "@/app/components/DeleteVariableDialog";
 import { ShareLinkModal } from "@/app/components/ShareLinkModal";
@@ -22,8 +22,10 @@ import { RuleProposalModal, type Proposal } from "@/app/components/RuleProposalM
 import LandlordFieldsSection from "@/app/components/LandlordFieldsSection";
 import VariablesSection from "@/app/components/VariablesSection";
 import PropertyAgentChat from "@/app/components/PropertyAgentChat";
+import AgentDebugPanel from "@/app/components/AgentDebugPanel";
+import type { AgentDebugTrace } from "@/lib/agent-debug";
 import PropertyTestLab from "@/app/components/PropertyTestLab";
-import { generateId } from "@/lib/id-utils";
+import { generateId, labelToId, uniqueId } from "@/lib/id-utils";
 import { isConditionValid } from "@/lib/rule-engine";
 import {
   validateLandlordFieldId,
@@ -33,23 +35,8 @@ import {
 } from "@/lib/landlord-field";
 
 const MAIN_TABS = ["Details", "Questions", "Test"] as const;
-const ADVANCED_TABS = ["Fields", "Variables", "Rules", "Links", "AI Behavior"] as const;
+const ADVANCED_TABS = ["Fields", "Variables", "Rules", "Links", "AI Behavior", "Debug"] as const;
 type Tab = typeof MAIN_TABS[number] | typeof ADVANCED_TABS[number];
-
-function getFieldDeleteDescription(fields: LandlordField[], questions: Question[], idx: number | null): string {
-  if (idx === null) return "";
-  const field = fields[idx];
-  if (!field?.id) return "";
-  const qs = questions.filter((q) => q.fieldIds.includes(field.id));
-  const label = field.label || field.id;
-  if (qs.length === 0) return 'Delete field "' + label + '" (' + field.id + ')?';
-  const qList = qs.map((q) => {
-    const t = q.text.length > 120 ? q.text.slice(0, 120) + "..." : q.text;
-    return "- " + t;
-  }).join("\n");
-  const s = qs.length !== 1 ? "s" : "";
-  return 'Field "' + label + '" (' + field.id + ') is referenced by ' + qs.length + " question" + s + ":\n\n" + qList + "\n\nThose questions will have this field unlinked. Any question left with no fields will be removed.";
-}
 
 // ─── Main Page ──────────────────────────────────────────────────────
 
@@ -65,6 +52,11 @@ export default function PropertySetupPage() {
   const [links, setLinks] = useState<PropertyLinks>(DEFAULT_LINKS);
   const [aiInstructions, setAiInstructions] = useState<AiInstructions>(DEFAULT_AI_INSTRUCTIONS);
   const [agentMemory, setAgentMemory] = useState<string>("");
+  const [testPersonas, setTestPersonas] = useState<Persona[]>([]);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [pendingProposal, setPendingProposal] = useState<Proposal | null>(null);
+  const [proposalModalOpen, setProposalModalOpen] = useState(false);
+  const [debugTrace, setDebugTrace] = useState<AgentDebugTrace | null>(null);
   const [status, setStatus] = useState<PropertyStatus>("draft");
   const [publishIssues, setPublishIssues] = useState<PublishValidationIssue[]>([]);
   const [externalFocus, setExternalFocus] = useState<{ id: string; target: { questionId?: string; branchId?: string } } | null>(null);
@@ -98,7 +90,6 @@ export default function PropertySetupPage() {
   const lastValidFieldsRef = useRef<LandlordField[]>([]);
   const lastValidVariablesRef = useRef<PropertyVariable[]>([]);
 
-  const [ruleProposal, setRuleProposal] = useState<Proposal | null>(null);
   const [fieldDeleteIndex, setFieldDeleteIndex] = useState<number | null>(null);
   const [varDeleteIndex, setVarDeleteIndex] = useState<number | null>(null);
 
@@ -124,7 +115,14 @@ export default function PropertySetupPage() {
       setTitle(p.title);
       setStatus(p.status ?? "draft");
       setDescription(p.description);
-      const loadedFields = (p.fields as LandlordField[]) ?? [];
+      // Fields loaded from the DB are, by definition, already created — strip any
+      // lingering `_isNew` flag so their name/id is locked (renaming would orphan
+      // stored answers, which are keyed by field id).
+      const loadedFields = ((p.fields as LandlordField[]) ?? []).map((f) => {
+        const { _isNew, ...rest } = f as LandlordField & { _isNew?: boolean };
+        void _isNew;
+        return rest as LandlordField;
+      });
       const hasNameField = loadedFields.some((f) => f.id === NAME_FIELD.id);
       const resolvedFields = hasNameField ? loadedFields : [NAME_FIELD, ...loadedFields];
       setFields(resolvedFields);
@@ -137,6 +135,7 @@ export default function PropertySetupPage() {
       setAiInstructions(resolveAiInstructions(p.ai_instructions));
       const loadedMemory = typeof p.agent_memory === "string" ? p.agent_memory : "";
       setAgentMemory(loadedMemory);
+      setTestPersonas((p.test_personas as Persona[]) ?? []);
       setSlug(p.slug || id);
 
       lastSavedRef.current = JSON.stringify({
@@ -148,6 +147,7 @@ export default function PropertySetupPage() {
         links: { ...DEFAULT_LINKS, ...(p.links as Partial<PropertyLinks>) },
         aiInstructions: resolveAiInstructions(p.ai_instructions),
         agentMemory: loadedMemory,
+        testPersonas: (p.test_personas as Persona[]) ?? [],
       });
       setPublishedStateStr(p.published_state ? JSON.stringify(p.published_state) : null);
       hasLoadedRef.current = true;
@@ -159,9 +159,9 @@ export default function PropertySetupPage() {
   // ── Dirty tracking ──
   useEffect(() => {
     if (pageLoading) return;
-    const current = JSON.stringify({ title, status, description, fields, questions, variables, links, aiInstructions, agentMemory });
+    const current = JSON.stringify({ title, status, description, fields, questions, variables, links, aiInstructions, agentMemory, testPersonas });
     setDirty(current !== lastSavedRef.current);
-  }, [title, status, description, fields, questions, variables, links, aiInstructions, agentMemory, pageLoading, lastSavedRef]);
+  }, [title, status, description, fields, questions, variables, links, aiInstructions, agentMemory, testPersonas, pageLoading, lastSavedRef]);
 
   useEffect(() => {
     function onBeforeUnload(e: BeforeUnloadEvent) {
@@ -251,6 +251,7 @@ export default function PropertySetupPage() {
           links,
           ai_instructions: aiInstructions,
           agent_memory: agentMemory,
+          test_personas: testPersonas,
           updated_at: new Date().toISOString(),
           ...overrides,
         })
@@ -270,7 +271,7 @@ export default function PropertySetupPage() {
           setTitle(newTitle);
         }
         setStatus(newStatus);
-        lastSavedRef.current = JSON.stringify({ title: newTitle, status: newStatus, description, fields, questions, variables, links, aiInstructions, agentMemory });
+        lastSavedRef.current = JSON.stringify({ title: newTitle, status: newStatus, description, fields, questions, variables, links, aiInstructions, agentMemory, testPersonas });
         setDirty(false);
         if (savedIndicatorTimerRef.current) clearTimeout(savedIndicatorTimerRef.current);
         setShowSaved(true);
@@ -284,7 +285,7 @@ export default function PropertySetupPage() {
         return { error: null };
       }
     },
-    [id, title, status, description, fields, questions, variables, links, aiInstructions, agentMemory, supabase, lastSavedRef],
+    [id, title, status, description, fields, questions, variables, links, aiInstructions, agentMemory, testPersonas, supabase, lastSavedRef],
   );
 
   function cancelAutosaveTimer() {
@@ -302,7 +303,7 @@ export default function PropertySetupPage() {
   }, [save, lastSavedRef]);
 
   serializedStateRef.current = JSON.stringify({
-    title, status, description, fields, questions, variables, links, aiInstructions, agentMemory,
+    title, status, description, fields, questions, variables, links, aiInstructions, agentMemory, testPersonas,
   });
 
   // Debounced autosave (2s after last edit while dirty)
@@ -329,6 +330,7 @@ export default function PropertySetupPage() {
     links,
     aiInstructions,
     agentMemory,
+    testPersonas,
     pageLoading,
     dirty,
     saving,
@@ -360,6 +362,7 @@ export default function PropertySetupPage() {
             links: state.links,
             ai_instructions: state.aiInstructions,
             agent_memory: state.agentMemory,
+            test_personas: state.testPersonas,
             updated_at: new Date().toISOString(),
           })
           .eq("id", id)
@@ -411,7 +414,7 @@ export default function PropertySetupPage() {
     return texts;
   }
 
-  function applyProposal() {
+  function applyProposal(ruleProposal: Proposal) {
     if (!ruleProposal) return;
 
     // Compute the future question tree (post-proposal), then collect what fields/variables
@@ -607,7 +610,6 @@ export default function PropertySetupPage() {
     if (blockedVarDeletes.length > 0) {
       toast.warning(`Skipped ${blockedVarDeletes.length} variable deletion(s) — still referenced: ${blockedVarDeletes.join(", ")}`);
     }
-    setRuleProposal(null);
   }
 
   // ── Field helpers ──
@@ -669,6 +671,25 @@ export default function PropertySetupPage() {
     if (removedAny) toast.warning("Some branch conditions were removed — both sides of a condition must be the same type.");
   }
 
+  function renameVariableToken(
+    qs: import("@/lib/question").Question[],
+    oldId: string,
+    newId: string,
+  ): import("@/lib/question").Question[] {
+    const from = `{{${oldId}}}`;
+    const to = `{{${newId}}}`;
+    const swap = (s: string) => s.split(from).join(to);
+    return qs.map((q) => ({
+      ...q,
+      text: swap(q.text),
+      branches: q.branches.map((b) => ({
+        ...b,
+        condition: { ...b.condition, value: swap(b.condition.value) },
+        subQuestions: renameVariableToken(b.subQuestions, oldId, newId),
+      })),
+    }));
+  }
+
   function handleFieldsChange(updatedFields: import("@/lib/landlord-field").LandlordField[]) {
     if (updatedFields.every(f => f.label.trim())) {
       lastValidFieldsRef.current = updatedFields;
@@ -680,6 +701,19 @@ export default function PropertySetupPage() {
   function handleVariablesChange(updatedVars: import("@/lib/property").PropertyVariable[]) {
     if (updatedVars.every(v => v.label.trim())) {
       lastValidVariablesRef.current = updatedVars;
+    }
+    // When a variable is renamed (its id changes), cascade the new {{id}} token
+    // across every place it's referenced: question text and branch conditions.
+    if (updatedVars.length === variables.length) {
+      let nextQuestions = questions;
+      for (let i = 0; i < updatedVars.length; i++) {
+        const oldId = variables[i].id;
+        const newId = updatedVars[i].id;
+        if (oldId && newId && oldId !== newId) {
+          nextQuestions = renameVariableToken(nextQuestions, oldId, newId);
+        }
+      }
+      if (nextQuestions !== questions) setQuestions(nextQuestions);
     }
     cascadeInvalidBranches(fields, updatedVars);
     setVariables(updatedVars);
@@ -1124,16 +1158,11 @@ export default function PropertySetupPage() {
                   onChange={setQuestions}
                   externalFocus={externalFocus}
                   onCreateField={(label) => {
-                    const baseId = label
-                      ? label.toLowerCase().replace(/[^a-z0-9\s]/g, "").trim().replace(/\s+/g, "_").slice(0, 40)
-                      : "new_field";
-                    let newId = baseId || "new_field";
-                    if (fields.some(f => f.id === newId)) {
-                      newId = `${newId}_${generateId()}`;
-                    }
+                    const finalLabel = label || "New Field";
+                    const newId = uniqueId(labelToId(finalLabel) || "new_field", fields.map(f => f.id));
                     const newField = {
                       id: newId,
-                      label: label || "New Field",
+                      label: finalLabel,
                       value_kind: "text" as const,
                       _isNew: true,
                       _clientId: generateId()
@@ -1155,6 +1184,8 @@ export default function PropertySetupPage() {
                 questions={questions}
                 variables={variables}
                 aiInstructions={aiInstructions}
+                testPersonas={testPersonas}
+                onTestPersonasChange={setTestPersonas}
               />
             )}
 
@@ -1171,7 +1202,6 @@ export default function PropertySetupPage() {
                 <VariablesSection
                   variables={variables}
                   onChange={handleVariablesChange}
-                  questionTexts={getAllQuestionTexts(questions)}
                   onBeforeDelete={(index) => {
                     requestDeleteVariable(index);
                     return false;
@@ -1306,27 +1336,59 @@ export default function PropertySetupPage() {
               </div>
             )}
 
+            {/* ── Debug Tab ── */}
+            {activeTab === "Debug" && (
+              <AgentDebugPanel trace={debugTrace} />
+            )}
+
           </div>
         </section>
 
         <PropertyAgentChat
           propertyId={id}
           property={{ title, description, fields, questions, variables, links, aiInstructions, agentMemory }}
-          onProposal={setRuleProposal}
+          open={chatOpen}
+          onOpenChange={setChatOpen}
+          pendingProposal={pendingProposal}
+          onPendingProposalChange={(p) => {
+            setPendingProposal(p);
+            setProposalModalOpen(!!p);
+          }}
+          onReviewProposal={() => setProposalModalOpen(true)}
+          onDebugTrace={setDebugTrace}
           onMemoryChange={setAgentMemory}
           onAiInstructionsChange={setAiInstructions}
         />
 
+        <RuleProposalModal
+          open={proposalModalOpen && !!pendingProposal}
+          proposal={pendingProposal}
+          existingQuestions={questions}
+          existingFields={fields}
+          existingVariables={variables}
+          onConfirm={() => {
+            if (pendingProposal) applyProposal(pendingProposal);
+            setPendingProposal(null);
+            setProposalModalOpen(false);
+          }}
+          onCancel={() => {
+            setPendingProposal(null);
+            setProposalModalOpen(false);
+          }}
+          onDismiss={() => {
+            // ESC just hides the panel; the draft stays and the chat banner
+            // brings it back. Only the explicit Cancel button discards it.
+            setProposalModalOpen(false);
+          }}
+          onEditWithAI={() => {
+            // Keep the proposal pending (the chat sends it back as context) and
+            // hand the user to the chat to refine it.
+            setProposalModalOpen(false);
+            setChatOpen(true);
+          }}
+        />
+
       </div>
-      <RuleProposalModal
-        open={!!ruleProposal}
-        proposal={ruleProposal}
-        existingQuestions={questions}
-        existingFields={fields}
-        existingVariables={variables}
-        onConfirm={applyProposal}
-        onCancel={() => setRuleProposal(null)}
-      />
 
       <DeleteFieldDialog
         open={fieldDeleteIndex !== null}

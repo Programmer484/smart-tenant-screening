@@ -45,42 +45,6 @@ export function ValueKindSelect({
   );
 }
 
-export function MonoKeyInput({
-  value,
-  locked,
-  placeholder,
-  lockedTitle,
-  onChange,
-  onFocus,
-  onBlur,
-}: {
-  value: string;
-  locked: boolean;
-  placeholder: string;
-  lockedTitle: string;
-  onChange?: (val: string) => void;
-  onFocus?: () => void;
-  onBlur?: () => void;
-}) {
-  return (
-    <input
-      type="text"
-      value={value}
-      readOnly={locked}
-      onChange={(e) => { if (!locked) onChange?.(e.target.value); }}
-      onFocus={onFocus}
-      onBlur={onBlur}
-      placeholder={placeholder}
-      title={locked ? lockedTitle : ""}
-      className={`w-40 rounded-md border px-2 py-1 font-mono text-xs focus:outline-none ${
-        locked
-          ? "cursor-not-allowed border-transparent bg-foreground/5 text-foreground/40"
-          : "border-foreground/8 bg-foreground/[0.02] text-foreground/60 placeholder:text-foreground/25 focus:border-foreground/20"
-      }`}
-    />
-  );
-}
-
 export function InlineDeleteButton({
   onClick,
   ariaLabel = "Delete",

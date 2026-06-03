@@ -88,7 +88,7 @@ function BranchList({ branches, oldBranches, fieldLabel, variables, depth = 0 }:
               <span className={`text-xs font-mono ${status === "removed" ? "text-red-900/60 line-through" : "text-foreground/70"}`}>{condLabel}</span>
               
               <div className="ml-auto flex items-center gap-2">
-                {status === "modified" && oldBranch && (
+                {status === "modified" && oldBranch && oldBranch.outcome !== b.outcome && (
                   <span className={`text-[10px] font-semibold uppercase tracking-wide border rounded px-1.5 py-0.5 line-through opacity-50 ${OUTCOME_STYLES[oldBranch.outcome]?.badge ?? ""}`}>
                     {OUTCOME_STYLES[oldBranch.outcome]?.label ?? oldBranch.outcome}
                   </span>
@@ -150,6 +150,8 @@ export function RuleProposalModal({
   existingVariables,
   onConfirm,
   onCancel,
+  onDismiss,
+  onEditWithAI,
 }: {
   open: boolean;
   proposal: Proposal | null;
@@ -158,6 +160,10 @@ export function RuleProposalModal({
   existingVariables?: PropertyVariable[];
   onConfirm: () => void;
   onCancel: () => void;
+  /** Dialog-level close (ESC). Defaults to onCancel, but callers can pass a
+   *  non-destructive dismiss so an accidental ESC doesn't discard the draft. */
+  onDismiss?: () => void;
+  onEditWithAI?: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
 
@@ -173,7 +179,7 @@ export function RuleProposalModal({
   return (
     <dialog
       ref={dialogRef}
-      onClose={onCancel}
+      onClose={onDismiss ?? onCancel}
       className="fixed inset-0 z-50 m-auto max-w-xl rounded-xl border border-black/8 bg-white p-0 shadow-xl backdrop:bg-black/40"
     >
       <ProposalReviewContent
@@ -183,6 +189,7 @@ export function RuleProposalModal({
         existingVariables={existingVariables}
         onConfirm={onConfirm}
         onCancel={onCancel}
+        onEditWithAI={onEditWithAI}
       />
     </dialog>
   );
@@ -195,6 +202,7 @@ export function ProposalReviewContent({
   existingVariables,
   onConfirm,
   onCancel,
+  onEditWithAI,
   showActions = true,
 }: {
   proposal: Proposal;
@@ -203,6 +211,7 @@ export function ProposalReviewContent({
   existingVariables?: PropertyVariable[];
   onConfirm?: () => void;
   onCancel?: () => void;
+  onEditWithAI?: () => void;
   showActions?: boolean;
 }) {
   const hasFieldChanges = proposal.newFields.length > 0 || proposal.fieldUpdates.length > 0 || proposal.deletedFieldIds.length > 0;
@@ -483,7 +492,7 @@ export function ProposalReviewContent({
         </div>
 
         {showActions && (
-          <div className="border-t border-black/5 p-6 pt-4 flex justify-end gap-3 bg-[#f7f9f8]/50">
+          <div className="border-t border-black/5 p-6 pt-4 flex items-center gap-3 bg-[#f7f9f8]/50">
             <button
               type="button"
               onClick={onCancel}
@@ -491,14 +500,28 @@ export function ProposalReviewContent({
             >
               Cancel
             </button>
-            <button
-              type="button"
-              onClick={onConfirm}
-              disabled={!hasChanges}
-              className="rounded-lg bg-teal-700 px-5 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 shadow-sm disabled:opacity-50"
-            >
-              Accept & Apply
-            </button>
+            <div className="ml-auto flex gap-3">
+              {onEditWithAI && (
+                <button
+                  type="button"
+                  onClick={onEditWithAI}
+                  className="flex items-center gap-1.5 rounded-lg border border-teal-700/30 px-4 py-2 text-sm font-medium text-teal-700 transition-colors hover:bg-teal-700/5"
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+                    <path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 17l-6.2 4.3 2.4-7.4L2 9.4h7.6L12 2z" />
+                  </svg>
+                  Edit with AI
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onConfirm}
+                disabled={!hasChanges}
+                className="rounded-lg bg-teal-700 px-5 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 shadow-sm disabled:opacity-50"
+              >
+                Accept & Apply
+              </button>
+            </div>
           </div>
         )}
       </div>

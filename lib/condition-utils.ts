@@ -78,13 +78,21 @@ export function resolveVarTokens(text: string, variables: PropertyVariable[]): s
   });
 }
 
+/** Replaces bare field-id tokens inside an expression (e.g. "total_adult_occupants + 0") with their human labels. */
+export function resolveFieldTokens(text: string, fields: LandlordField[]): string {
+  return text.replace(/\b[a-zA-Z_][a-zA-Z0-9_]*\b/g, (word) => {
+    const f = fields.find((x) => x.id === word);
+    return f ? (f.label || word) : word;
+  });
+}
+
 export function describeCondition(
   cond: { fieldId: string; operator: string; value: string },
   fields: LandlordField[],
   variables: PropertyVariable[] = [],
 ): string {
   const field = fields.find((f) => f.id === cond.fieldId);
-  const label = field?.label ?? cond.fieldId ?? "?";
+  const label = field?.label ?? resolveFieldTokens(cond.fieldId, fields) ?? "?";
   if (field?.value_kind === "boolean") {
     const isYes = cond.value === "true";
     const expected = cond.operator === "!=" ? !isYes : isYes;
