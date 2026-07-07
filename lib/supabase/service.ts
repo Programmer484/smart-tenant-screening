@@ -1,5 +1,13 @@
 import { createClient } from "@supabase/supabase-js";
 
+function requireEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) {
+    throw new Error(`Missing required environment variable: ${name}`);
+  }
+  return value;
+}
+
 /**
  * Service-role client — bypasses RLS entirely.
  * Only import in API Route Handlers (never in client components or Server Components
@@ -7,7 +15,7 @@ import { createClient } from "@supabase/supabase-js";
  */
 export function createServiceClient() {
   return createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
+    requireEnv("NEXT_PUBLIC_SUPABASE_URL"),
+    requireEnv("SUPABASE_SERVICE_ROLE_KEY"),
   );
 }

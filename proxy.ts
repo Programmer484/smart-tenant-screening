@@ -3,7 +3,23 @@ import { NextResponse, type NextRequest } from "next/server";
 
 const PUBLIC_PREFIXES = ["/login", "/auth", "/chat", "/api/chat"];
 
+// Public tenant-facing routes that never depend on the authenticated user.
+// For these we skip the Supabase getUser() round-trip entirely (auth routes like
+// /login and /auth/callback still go through the client because they refresh the
+// session cookie).
+const SHORT_CIRCUIT_PREFIXES = [
+  "/api/chat",
+  "/api/property/public",
+  "/api/transcribe",
+  "/chat/",
+];
+
 export async function proxy(request: NextRequest) {
+  const { pathname: earlyPath } = request.nextUrl;
+  if (SHORT_CIRCUIT_PREFIXES.some((p) => earlyPath.startsWith(p))) {
+    return NextResponse.next({ request });
+  }
+
   let supabaseResponse = NextResponse.next({ request });
 
   const supabase = createServerClient(

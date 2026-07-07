@@ -26,8 +26,8 @@ type CallOptions = {
   tool_choice?: { type: string; name?: string };
 };
 
-export const HAIKU_MODEL = "claude-haiku-4-5";
-export const SONNET_MODEL = "claude-sonnet-4-6";
+export const HAIKU_MODEL = "claude-haiku-4-5-20251001";
+export const SONNET_MODEL = "claude-sonnet-5";
 
 export type AnthropicBlock =
   | { type: "text"; text: string }

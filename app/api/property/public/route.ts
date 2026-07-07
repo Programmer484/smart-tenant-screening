@@ -23,16 +23,17 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Property not found" }, { status: 404 });
   }
 
-  // The client can only preview if they are the owner, but we don't have auth context here 
-  // because this is a public API. If the property is not published, we return a 403.
-  // Previewing drafts will need to be handled by an authenticated route if necessary,
-  // but for now, we strictly enforce published status for this public endpoint.
-  if (prop.status !== "published") {
-    return NextResponse.json({ error: "Property is not accepting applications" }, { status: 403 });
+  // This is an unauthenticated public endpoint. We ONLY ever serve the published
+  // snapshot, and never fall back to the live draft config (which can contain
+  // work-in-progress fields, questions, AI/rejection logic). If there is no
+  // published_state snapshot, the property is not live — return 404.
+  // Owner draft previews are handled elsewhere via an authenticated route.
+  if (prop.status !== "published" || !prop.published_state) {
+    return NextResponse.json({ error: "Property not found" }, { status: 404 });
   }
 
-  // Use the published_state snapshot to ensure they don't see work-in-progress edits
-  const sourceData = prop.published_state ? { ...prop, ...prop.published_state } : prop;
+  // Serve strictly from the published snapshot (never the draft columns).
+  const sourceData = { ...prop, ...prop.published_state };
 
   // Sanitize the AI instructions to only include public information (greetings)
   // We explicitly strip out rejectionPrompt, style, and examples to prevent data leaks.

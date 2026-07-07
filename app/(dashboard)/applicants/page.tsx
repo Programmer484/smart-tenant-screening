@@ -269,14 +269,28 @@ export default function ApplicantsPage() {
                           {Object.keys(s.answers).length === 0 ? (
                             <p className="text-[11px] text-[#1a2e2a]/40">No answers collected yet.</p>
                           ) : (
-                            <dl className="grid grid-cols-2 gap-x-8 gap-y-1 sm:grid-cols-3">
-                              {Object.entries(s.answers).map(([k, v]) => (
-                                <div key={k}>
-                                  <dt className="text-[10px] font-semibold uppercase tracking-wider text-[#1a2e2a]/40">{k}</dt>
-                                  <dd className="text-[13px] text-[#1a2e2a]/80">{String(v)}</dd>
-                                </div>
-                              ))}
-                            </dl>
+                            <>
+                              <p
+                                className="mb-2 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-700"
+                                title="These values were extracted from what the applicant told the AI. They are self-reported and have not been independently verified."
+                              >
+                                unverified · self-reported
+                              </p>
+                              <dl className="grid grid-cols-2 gap-x-8 gap-y-1 sm:grid-cols-3">
+                                {Object.entries(s.answers).map(([k, v]) => (
+                                  <div key={k}>
+                                    <dt className="text-[10px] font-semibold uppercase tracking-wider text-[#1a2e2a]/40">{k}</dt>
+                                    <dd
+                                      className="flex items-center gap-1 text-[13px] text-[#1a2e2a]/80"
+                                      title="Self-reported by the applicant — not verified."
+                                    >
+                                      <span>{String(v)}</span>
+                                      <span aria-label="unverified" className="text-amber-500/70" title="Self-reported by the applicant — not verified.">•</span>
+                                    </dd>
+                                  </div>
+                                ))}
+                              </dl>
+                            </>
                           )}
                         </td>
                       </tr>

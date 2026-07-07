@@ -5,7 +5,14 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { redirect } from "next/navigation";
 import { NAME_FIELD } from "@/lib/landlord-field";
 
-export async function checkSlugAvailable(slug: string, excludePropertyId?: string): Promise<boolean> {
+export type SlugCheckResult =
+  | { ok: true; available: boolean }
+  | { ok: false; error: string };
+
+export async function checkSlugAvailable(
+  slug: string,
+  excludePropertyId?: string,
+): Promise<SlugCheckResult> {
   const db = createServiceClient();
   let query = db.from("properties").select("id").eq("slug", slug);
   if (excludePropertyId) {
@@ -14,9 +21,9 @@ export async function checkSlugAvailable(slug: string, excludePropertyId?: strin
   const { data, error } = await query.maybeSingle();
   if (error) {
     console.error("[checkSlugAvailable]", error);
-    return false; // Assume unavailable on DB error
+    return { ok: false, error: "Failed to check slug availability" };
   }
-  return !data; // Available if no row is found
+  return { ok: true, available: !data }; // Available if no row is found
 }
 
 export async function createNewProperty(formData: FormData) {
