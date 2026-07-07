@@ -434,7 +434,8 @@ export default function PropertySetupPage() {
           if (deleteSet.has(q.id)) continue;
           const replacement = proposedById.get(q.id);
           if (replacement) {
-            const branches = replacement.branches?.length
+            // Explicit branches array (incl. empty) REPLACES; undefined PRESERVES.
+            const branches = replacement.branches !== undefined
               ? replacement.branches.map((b) => ({ ...b, subQuestions: walk(b.subQuestions ?? []) }))
               : q.branches.map((b) => ({ ...b, subQuestions: walk(b.subQuestions) }));
             out.push({ ...q, text: replacement.text, fieldIds: replacement.fieldIds, branches });
@@ -542,7 +543,7 @@ export default function PropertySetupPage() {
               ...next[idx],
               text: pq.text,
               fieldIds: pq.fieldIds,
-              branches: pq.branches?.length ? pq.branches : next[idx].branches,
+              branches: pq.branches !== undefined ? pq.branches : next[idx].branches,
             };
           } else {
             newQs.push({ ...pq, branches: pq.branches ?? [] });

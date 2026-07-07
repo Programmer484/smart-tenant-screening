@@ -31,6 +31,7 @@ type AgentProposalPayload = {
   links?: Proposal["links"];
   aiInstructions?: Proposal["aiInstructions"];
   notesToUser?: Proposal["notesToUser"];
+  acceptanceChecks?: Proposal["acceptanceChecks"];
 };
 
 // NDJSON events streamed from /api/property-agent.
@@ -236,6 +237,7 @@ export default function PropertyAgentChat({ propertyId, property, open, onOpenCh
           links: data.proposal.links,
           aiInstructions: data.proposal.aiInstructions,
           notesToUser: data.proposal.notesToUser,
+          acceptanceChecks: data.proposal.acceptanceChecks,
         });
       } else if (pendingProposal) {
         // No new proposal this turn, but an unapplied draft still exists — resurface
