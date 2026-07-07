@@ -1,15 +1,46 @@
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import type { LandlordField } from "@/lib/landlord-field";
 import type { Question } from "@/lib/question";
 import type { PropertyLinks, PropertyVariable } from "@/lib/property";
 import { resolveAiInstructions, DEFAULT_LINKS } from "@/lib/property";
 import { createServiceClient } from "@/lib/supabase/service";
+import { createClient } from "@/lib/supabase/server";
 import { isValidExtraction, walkTree, buildSystemPrompt } from "@/lib/chat-engine";
-import { callClaude, ClaudeApiError, MODEL, SONNET_MODEL } from "@/lib/anthropic";
+import { callClaude, ClaudeApiError, MODEL, SONNET_MODEL, HAIKU_MODEL } from "@/lib/anthropic";
 import { recordAnthropicUsage, resolveLandlordForProperty } from "@/lib/usage-recorder";
+import { rateLimit } from "@/lib/rate-limit";
 
 type IncomingMessage = { role: "user" | "assistant"; content: string };
 type Extraction = { fieldId: string; value: string };
+
+// ─── Abuse-protection limits ──────────────────────────────────────────────────
+// This route makes paid Claude calls, so guard it before doing any model work.
+const MAX_BODY_BYTES     = 512 * 1024; // reject oversized request bodies outright
+const MAX_MESSAGES       = 60;         // a screening chat is short
+const MAX_MESSAGE_CHARS  = 8000;       // a single applicant turn
+const MAX_TOTAL_CHARS    = 60000;      // total conversation payload
+// Fixed-window rate limits (see lib/rate-limit.ts for the single-instance caveat).
+const IP_LIMIT           = 30;         // requests per window per IP
+const SESSION_LIMIT      = 20;         // requests per window per session
+const RATE_WINDOW_MS     = 60_000;
+
+function cookieName(propertyId: string) {
+  return `st_session_${propertyId}`;
+}
+
+function clientIp(req: Request): string {
+  const fwd = req.headers.get("x-forwarded-for");
+  if (fwd) return fwd.split(",")[0]!.trim();
+  return req.headers.get("x-real-ip")?.trim() || "unknown";
+}
+
+function tooMany(retryAfter: number) {
+  return NextResponse.json(
+    { error: "Too many requests" },
+    { status: 429, headers: { "Retry-After": String(retryAfter) } },
+  );
+}
 
 // ─── Tool definitions ────────────────────────────────────────────────────────
 
@@ -74,6 +105,18 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "CLAUDE_API_KEY is not set" }, { status: 500 });
   }
 
+  // ── Abuse protection (before any DB or Claude work) ──
+  // Per-IP rate limit first; the per-session limit is applied once we've parsed
+  // the body below. Single-instance limitation noted in lib/rate-limit.ts.
+  const ipLimit = rateLimit(`chat:ip:${clientIp(req)}`, IP_LIMIT, RATE_WINDOW_MS);
+  if (!ipLimit.ok) return tooMany(ipLimit.retryAfter);
+
+  // Reject oversized bodies up front (cheap, before parsing/model work).
+  const contentLength = Number(req.headers.get("content-length") ?? "0");
+  if (contentLength > MAX_BODY_BYTES) {
+    return NextResponse.json({ error: "Request body too large" }, { status: 413 });
+  }
+
   let body: unknown;
   try {
     body = await req.json();
@@ -95,11 +138,33 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Missing propertyId" }, { status: 400 });
   }
 
+  // Per-session rate limit (per-IP already applied above).
+  if (sessionId) {
+    const sesLimit = rateLimit(`chat:session:${sessionId}`, SESSION_LIMIT, RATE_WINDOW_MS);
+    if (!sesLimit.ok) return tooMany(sesLimit.retryAfter);
+  }
+
+  // Cap message count / length before invoking the model.
+  if (messages.length > MAX_MESSAGES) {
+    return NextResponse.json({ error: "Too many messages" }, { status: 413 });
+  }
+  let totalChars = 0;
+  for (const m of messages) {
+    const len = typeof m?.content === "string" ? m.content.length : 0;
+    if (len > MAX_MESSAGE_CHARS) {
+      return NextResponse.json({ error: "Message too long" }, { status: 413 });
+    }
+    totalChars += len;
+  }
+  if (totalChars > MAX_TOTAL_CHARS) {
+    return NextResponse.json({ error: "Conversation too long" }, { status: 413 });
+  }
+
   // Fetch the actual property configuration from the database securely.
   const db = createServiceClient();
   const { data: prop, error: propErr } = await db
     .from("properties")
-    .select("title, description, fields, questions, links, variables, ai_instructions, status, published_state")
+    .select("title, description, fields, questions, links, variables, ai_instructions, status, published_state, user_id")
     .eq("id", propertyId)
     .single();
 
@@ -107,10 +172,45 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Property not found" }, { status: 404 });
   }
 
-  // If the property isn't published (or being previewed by the owner), we block.
-  // Actually, wait, preview chats also hit this. But preview chats aren't real sessions.
-  // For safety, we will just use the published_state if it exists, otherwise the draft state.
-  // We don't block drafts here because landlords use this route to test their properties in the dashboard.
+  // Only serve a property that is actually live (published). The one exception is
+  // the authenticated owner exercising their own draft from the dashboard test lab;
+  // published properties skip the auth round-trip entirely.
+  const isPublished = prop.status === "published" && !!prop.published_state;
+  if (!isPublished) {
+    const supa = await createClient();
+    const { data: { user } } = await supa.auth.getUser();
+    if (!user || user.id !== prop.user_id) {
+      return NextResponse.json({ error: "Property not available" }, { status: 403 });
+    }
+  }
+
+  // ── Session ownership (takeover protection), mirrors /api/session DELETE ──
+  // Only persisted sessions carry a sessionId; the in-memory test-lab/preview
+  // path sends none and is already gated by the published/owner + rate-limit
+  // checks above. The sessionId must match the caller's per-property cookie.
+  let bindSessionCookie = false;
+  if (sessionId) {
+    const jar = await cookies();
+    const cookieSid = jar.get(cookieName(propertyId))?.value ?? null;
+    if (cookieSid) {
+      if (cookieSid !== sessionId) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
+    } else {
+      // No cookie for this property: allow only if the session doesn't exist yet
+      // (a genuinely new session this caller is creating). Reject attempts to post
+      // into someone else's existing session without holding its cookie.
+      const { data: existing } = await db
+        .from("sessions").select("id").eq("id", sessionId).maybeSingle();
+      if (existing) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
+      bindSessionCookie = true;
+    }
+  }
+
+  // If the property isn't published (or being previewed by the owner), we fall back
+  // to the draft config so landlords can test their properties from the dashboard.
   const sourceData = prop.published_state ? { ...prop, ...prop.published_state } : prop;
 
   const title       = sourceData.title;
@@ -163,6 +263,7 @@ export async function POST(req: Request) {
     let extractData;
     try {
       extractData = await callClaude(key, {
+        model: HAIKU_MODEL,
         system: extractSystem + "\n\nYour only job right now is to extract field values from the applicant's LATEST message into the FIELD SCHEMA. Only use field IDs from the schema. If a value was implied earlier but not yet extracted, extract it now. Set message_relevant based on whether the latest user message (not earlier ones) is related to this rental application. Do not write a reply.",
         messages,
         tools: [EXTRACT_TOOL],
@@ -180,7 +281,7 @@ export async function POST(req: Request) {
         userId: landlordId,
         propertyId,
         source: "tenant_chat",
-        model: ai.tenantChatModel === "high" ? MODEL : SONNET_MODEL,
+        model: HAIKU_MODEL,
         usage: extractData.usage,
         metadata: { phase: "extract", sessionId },
       });
@@ -388,7 +489,7 @@ export async function POST(req: Request) {
     }
   }
 
-  return NextResponse.json({
+  const res = NextResponse.json({
     reply,
     extracted,
     sessionStatus,
@@ -400,4 +501,16 @@ export async function POST(req: Request) {
       branchOutcome,
     },
   });
+
+  // Bind a newly-created session to this client via the per-property cookie,
+  // matching the client-side cookie the rest of the app sets (7d, Path=/, Lax).
+  if (bindSessionCookie && sessionId) {
+    res.cookies.set(cookieName(propertyId), sessionId, {
+      maxAge: 7 * 24 * 60 * 60,
+      path: "/",
+      sameSite: "lax",
+    });
+  }
+
+  return res;
 }

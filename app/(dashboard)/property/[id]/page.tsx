@@ -215,8 +215,13 @@ export default function PropertySetupPage() {
       return;
     }
     setEditSlugPending(true);
-    const available = await checkSlugAvailable(newSlug, id);
-    if (!available) {
+    const slugCheck = await checkSlugAvailable(newSlug, id);
+    if (!slugCheck.ok) {
+      toast.error("Couldn't check link availability. Please try again.");
+      setEditSlugPending(false);
+      return;
+    }
+    if (!slugCheck.available) {
       toast.error("This link is already taken. Please choose another one.");
       setEditSlugPending(false);
       return;
