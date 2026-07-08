@@ -6,8 +6,28 @@ import type { PropertyLinks, PropertyVariable } from "@/lib/property";
 import { resolveAiInstructions, DEFAULT_LINKS } from "@/lib/property";
 import { createServiceClient } from "@/lib/supabase/service";
 import { createClient } from "@/lib/supabase/server";
-import { isValidExtraction, walkTree, buildSystemPrompt } from "@/lib/chat-engine";
-import { callClaude, ClaudeApiError, MODEL, SONNET_MODEL, HAIKU_MODEL } from "@/lib/anthropic";
+import {
+  isValidExtraction,
+  normalizeExtraction,
+  walkTree,
+  buildStableSystemPrompt,
+  buildTurnContext,
+  buildExtractTurnContext,
+  type InvalidExtractionNote,
+} from "@/lib/chat-engine";
+import type { FieldValueKind } from "@/lib/landlord-field";
+import {
+  callClaude,
+  callClaudeStream,
+  ClaudeApiError,
+  cacheableSystem,
+  MODEL,
+  SONNET_MODEL,
+  HAIKU_MODEL,
+  type AnthropicMessage,
+  type AnthropicResponse,
+} from "@/lib/anthropic";
+import { createReplyExtractor } from "@/lib/stream-reply";
 import { recordAnthropicUsage, resolveLandlordForProperty } from "@/lib/usage-recorder";
 import { rateLimit } from "@/lib/rate-limit";
 
@@ -27,6 +47,25 @@ const RATE_WINDOW_MS     = 60_000;
 
 function cookieName(propertyId: string) {
   return `st_session_${propertyId}`;
+}
+
+/**
+ * Append a per-turn context block to the LAST user message, converting its
+ * content to text blocks: original text first, then the <screening_state> block.
+ * A cache_control breakpoint is placed on that trailing block — the standard
+ * multi-turn incremental caching pattern (system prefix is the other breakpoint).
+ */
+function withTurnContext(messages: IncomingMessage[], turnContext: string): AnthropicMessage[] {
+  const out: AnthropicMessage[] = messages.map((m) => ({ role: m.role, content: m.content }));
+  const last = out[out.length - 1];
+  if (last) {
+    const original = typeof last.content === "string" ? last.content : "";
+    last.content = [
+      { type: "text", text: original },
+      { type: "text", text: turnContext, cache_control: { type: "ephemeral" } },
+    ];
+  }
+  return out;
 }
 
 function clientIp(req: Request): string {
@@ -77,7 +116,13 @@ const EXTRACT_TOOL = {
 const RESPOND_TOOL = {
   name: "screen_response",
   description:
-    "Write a conversational reply to the applicant based on the current screening state.",
+    "Write a conversational reply to the applicant based on the current screening state. Emit the `reply` field FIRST, before `end_conversation`.",
+  // Fine-grained tool streaming: the `reply` text arrives incrementally as
+  // `input_json_delta` events so the tenant sees it render live. This is a
+  // sibling field on the tool object (no beta header). It is inert on the
+  // non-streaming path, so the tools prefix stays byte-identical across both
+  // paths and prompt caching is unaffected.
+  eager_input_streaming: true,
   input_schema: {
     type: "object" as const,
     properties: {
@@ -133,6 +178,7 @@ export async function POST(req: Request) {
   const messages    = Array.isArray(rec.messages)  ? (rec.messages as IncomingMessage[]) : [];
   const sessionId   = typeof rec.sessionId === "string" ? rec.sessionId : null;
   const propertyId  = typeof rec.propertyId === "string" ? rec.propertyId : null;
+  const wantStream  = rec.stream === true;
 
   if (!propertyId) {
     return NextResponse.json({ error: "Missing propertyId" }, { status: 400 });
@@ -253,8 +299,11 @@ export async function POST(req: Request) {
   const skipExtraction = rec.skipExtraction === true;
 
   // ── PHASE 1: Extract fields ──
+  // Stable system (schema + extraction rules) is byte-identical across turns so
+  // its prefix caches; the per-turn capture state rides in a trailing block on
+  // the last user message.
 
-  const extractSystem = buildSystemPrompt(title, description, fields, questions, answers, ai, variables);
+  const extractStableSystem = buildStableSystemPrompt(title, description, fields, questions, ai, variables, links, "extract");
 
   let rawExtracted: { fieldId: string; value: string }[] = [];
   let messageRelevant = true;
@@ -264,8 +313,8 @@ export async function POST(req: Request) {
     try {
       extractData = await callClaude(key, {
         model: HAIKU_MODEL,
-        system: extractSystem + "\n\nYour only job right now is to extract field values from the applicant's LATEST message into the FIELD SCHEMA. Only use field IDs from the schema. If a value was implied earlier but not yet extracted, extract it now. Set message_relevant based on whether the latest user message (not earlier ones) is related to this rental application. Do not write a reply.",
-        messages,
+        system: cacheableSystem(extractStableSystem),
+        messages: withTurnContext(messages, buildExtractTurnContext(fields, answers)),
         tools: [EXTRACT_TOOL],
         tool_choice: { type: "tool", name: "extract_fields" },
       });
@@ -297,13 +346,23 @@ export async function POST(req: Request) {
   // ── Validate extractions ──
 
   const extracted: Extraction[] = [];
+  const invalidExtractions: (InvalidExtractionNote & { fieldId: string })[] = [];
   for (const ex of rawExtracted) {
     const field = fields.find((f) => f.id === ex.fieldId);
     if (!field) { console.warn(`[chat] Dropped unknown field: ${ex.fieldId}`); continue; }
-    if (!isValidExtraction(ex.value, field.value_kind, field.options)) {
-      console.warn(`[chat] Dropped invalid extraction: ${ex.fieldId}="${ex.value}" (expected ${field.value_kind})`);
+    const attempted = ex.value;
+    const normalized = normalizeExtraction(ex.value, field.value_kind, field.options);
+    if (!isValidExtraction(normalized, field.value_kind, field.options)) {
+      console.warn(`[chat] Invalid extraction: ${ex.fieldId}="${attempted}" (expected ${field.value_kind})`);
+      invalidExtractions.push({
+        fieldId: field.id,
+        label: field.label || field.id,
+        attempted,
+        kind: field.value_kind as FieldValueKind,
+      });
       continue;
     }
+    ex.value = normalized;
     if (field.value_kind === "date") {
       const parsed = Date.parse(ex.value);
       if (!isNaN(parsed)) {
@@ -406,17 +465,164 @@ export async function POST(req: Request) {
   }
 
   // ── PHASE 2: Generate response ──
+  // Stable persona/style system caches across turns; per-turn progress, the
+  // next-action instruction, responseContext and any invalid-extraction
+  // clarification ride in a <screening_state> block on the last user message.
 
-  const respondSystem = buildSystemPrompt(title, description, fields, questions, mergedAnswers, ai, variables, branchOutcome) + responseContext;
+  const respondStableSystem = buildStableSystemPrompt(title, description, fields, questions, ai, variables, links, "respond");
+  const respondTurnContext = buildTurnContext(fields, questions, mergedAnswers, variables, {
+    overrideBranchOutcome: branchOutcome,
+    responseContext,
+    invalidExtractions,
+  });
 
+  // The respond model runs Sonnet by default and Opus only when the landlord
+  // opted into "high". Passing it explicitly makes the runtime model agree with
+  // what recordAnthropicUsage attributes below (previously the call omitted the
+  // model and silently ran the default Opus regardless of the setting).
+  const respondModel = ai.tenantChatModel === "high" ? MODEL : SONNET_MODEL;
+  const respondCallOpts = {
+    model: respondModel,
+    system: cacheableSystem(respondStableSystem),
+    messages: withTurnContext(messages, respondTurnContext),
+    tools: [RESPOND_TOOL],
+    tool_choice: { type: "tool", name: "screen_response" },
+  };
+
+  // Shared post-respond processing: usage recording, end_conversation handling,
+  // Supabase persistence, and building the exact JSON payload both the streaming
+  // and non-streaming paths return. Runs identically in both.
+  async function finalizeRespond(respondData: AnthropicResponse) {
+    if (landlordId && respondData.usage) {
+      void recordAnthropicUsage({
+        userId: landlordId,
+        propertyId: propertyId!,
+        source: "tenant_chat",
+        model: respondModel,
+        usage: respondData.usage,
+        metadata: { phase: "respond", sessionId },
+      });
+    }
+
+    const respondBlock = respondData.content?.find((b) => b.type === "tool_use");
+    const respondInput = (respondBlock && respondBlock.type === "tool_use" ? respondBlock.input : undefined) as { reply?: string; end_conversation?: boolean } | undefined;
+
+    const reply           = respondInput?.reply ?? "I'm sorry, something went wrong. Could you try again?";
+    const endConversation = respondInput?.end_conversation === true;
+
+    if (endConversation && sessionStatus === "in_progress") {
+      sessionStatus = "rejected";
+    }
+
+    // ── Persist to Supabase ──
+
+    const dbStatus =
+      sessionStatus === "rejected"                                    ? "rejected" :
+      sessionStatus === "qualified" || sessionStatus === "completed"  ? "qualified" :
+      "in_progress";
+
+    if (sessionId) {
+      try {
+        const db = createServiceClient();
+        const lastUserMsg = [...messages].reverse().find((m) => m.role === "user");
+
+        await db.from("sessions").upsert(
+          {
+            id: sessionId,
+            listing_title: title,
+            status: dbStatus,
+            answers: mergedAnswers,
+            message_count: messages.length + 1,
+            property_id: propertyId,
+            off_topic_count: offTopicCount,
+            qualified_follow_up_count: qualifiedFollowUpCount,
+            answered_question_ids: [...completedQIds],
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "id" },
+        );
+
+        const toInsert = [];
+        if (lastUserMsg) {
+          toInsert.push({ session_id: sessionId, role: "user", content: lastUserMsg.content });
+        }
+        toInsert.push({
+          session_id: sessionId,
+          role: "assistant",
+          content: reply,
+          extracted: extracted.length ? extracted : null,
+        });
+        await db.from("messages").insert(toInsert);
+      } catch (err) {
+        console.error("[chat] Supabase write failed:", err);
+      }
+    }
+
+    return {
+      reply,
+      extracted,
+      invalidExtractions,
+      sessionStatus,
+      pendingFields: nextQuestion ? nextQuestion.fieldIds.filter((fid) => mergedAnswers[fid] === undefined).map((fid) => fields.find((f) => f.id === fid)).filter(Boolean) : [],
+      pendingQuestionText: nextQuestion ? nextQuestion.text : null,
+      debugInfo: {
+        sessionStatus,
+        offTopicCount,
+        branchOutcome,
+      },
+    };
+  }
+
+  // Bind a newly-created session to this client via the per-property cookie,
+  // matching the client-side cookie the rest of the app sets (7d, Path=/, Lax).
+  const cookieValue =
+    bindSessionCookie && sessionId
+      ? `${cookieName(propertyId)}=${sessionId}; Max-Age=${7 * 24 * 60 * 60}; Path=/; SameSite=Lax`
+      : null;
+
+  // ── Streaming path (NDJSON): stream the reply text as it's generated, then a
+  // single terminal "done" line carrying the same payload the JSON path returns.
+  if (wantStream) {
+    const encoder = new TextEncoder();
+    const extractor = createReplyExtractor();
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const emit = (obj: unknown) => controller.enqueue(encoder.encode(JSON.stringify(obj) + "\n"));
+        try {
+          const respondData = await callClaudeStream(key, respondCallOpts, {
+            onInputJsonDelta: (fragment) => {
+              const text = extractor.push(fragment);
+              if (text) emit({ type: "delta", text });
+            },
+          });
+          const payload = await finalizeRespond(respondData);
+          emit({ type: "done", ...payload });
+        } catch (err) {
+          const error = err instanceof ClaudeApiError ? err.message : "Something went wrong. Please try again.";
+          try {
+            emit({ type: "error", error });
+          } catch {
+            // controller may already be closed
+          }
+        } finally {
+          try {
+            controller.close();
+          } catch {
+            // already closed
+          }
+        }
+      },
+    });
+
+    const headers: Record<string, string> = { "Content-Type": "application/x-ndjson" };
+    if (cookieValue) headers["Set-Cookie"] = cookieValue;
+    return new Response(stream, { headers });
+  }
+
+  // ── Non-streaming path: byte-for-byte identical to the prior behavior. ──
   let respondData;
   try {
-    respondData = await callClaude(key, {
-      system: respondSystem,
-      messages,
-      tools: [RESPOND_TOOL],
-      tool_choice: { type: "tool", name: "screen_response" },
-    });
+    respondData = await callClaude(key, respondCallOpts);
   } catch (err) {
     if (err instanceof ClaudeApiError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
@@ -424,86 +630,9 @@ export async function POST(req: Request) {
     throw err;
   }
 
-  if (landlordId && respondData.usage) {
-    void recordAnthropicUsage({
-      userId: landlordId,
-      propertyId,
-      source: "tenant_chat",
-      model: ai.tenantChatModel === "high" ? MODEL : SONNET_MODEL,
-      usage: respondData.usage,
-      metadata: { phase: "respond", sessionId },
-    });
-  }
+  const payload = await finalizeRespond(respondData);
 
-  const respondBlock = respondData.content?.find((b) => b.type === "tool_use");
-  const respondInput = (respondBlock && respondBlock.type === "tool_use" ? respondBlock.input : undefined) as { reply?: string; end_conversation?: boolean } | undefined;
-
-  const reply           = respondInput?.reply ?? "I'm sorry, something went wrong. Could you try again?";
-  const endConversation = respondInput?.end_conversation === true;
-
-  if (endConversation && sessionStatus === "in_progress") {
-    sessionStatus = "rejected";
-  }
-
-  // ── Persist to Supabase ──
-
-  const dbStatus =
-    sessionStatus === "rejected"                                    ? "rejected" :
-    sessionStatus === "qualified" || sessionStatus === "completed"  ? "qualified" :
-    "in_progress";
-
-  if (sessionId) {
-    try {
-      const db = createServiceClient();
-      const lastUserMsg = [...messages].reverse().find((m) => m.role === "user");
-
-      await db.from("sessions").upsert(
-        {
-          id: sessionId,
-          listing_title: title,
-          status: dbStatus,
-          answers: mergedAnswers,
-          message_count: messages.length + 1,
-          property_id: propertyId,
-          off_topic_count: offTopicCount,
-          qualified_follow_up_count: qualifiedFollowUpCount,
-          answered_question_ids: [...completedQIds],
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "id" },
-      );
-
-      const toInsert = [];
-      if (lastUserMsg) {
-        toInsert.push({ session_id: sessionId, role: "user", content: lastUserMsg.content });
-      }
-      toInsert.push({
-        session_id: sessionId,
-        role: "assistant",
-        content: reply,
-        extracted: extracted.length ? extracted : null,
-      });
-      await db.from("messages").insert(toInsert);
-    } catch (err) {
-      console.error("[chat] Supabase write failed:", err);
-    }
-  }
-
-  const res = NextResponse.json({
-    reply,
-    extracted,
-    sessionStatus,
-    pendingFields: nextQuestion ? nextQuestion.fieldIds.filter((fid) => mergedAnswers[fid] === undefined).map((fid) => fields.find((f) => f.id === fid)).filter(Boolean) : [],
-    pendingQuestionText: nextQuestion ? nextQuestion.text : null,
-    debugInfo: {
-      sessionStatus,
-      offTopicCount,
-      branchOutcome,
-    },
-  });
-
-  // Bind a newly-created session to this client via the per-property cookie,
-  // matching the client-side cookie the rest of the app sets (7d, Path=/, Lax).
+  const res = NextResponse.json(payload);
   if (bindSessionCookie && sessionId) {
     res.cookies.set(cookieName(propertyId), sessionId, {
       maxAge: 7 * 24 * 60 * 60,

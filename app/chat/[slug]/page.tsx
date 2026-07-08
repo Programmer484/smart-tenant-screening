@@ -12,7 +12,10 @@ import { validatePublishableProperty } from "@/lib/property-validation";
 
 type Role = "assistant" | "user";
 type Extraction = { fieldId: string; value: string };
-type Message = { id: string; role: Role; text: string; extracted?: Extraction[] };
+type Message = { id: string; role: Role; text: string; extracted?: Extraction[]; streaming?: boolean };
+
+// Field kinds that get the tap-to-answer carousel (mirrors both chat paths).
+const CAROUSEL_KINDS = ["number", "date", "enum", "boolean"];
 type ApiMessage = { role: "user" | "assistant"; content: string };
 
 type ChatConfig = {
@@ -64,6 +67,7 @@ export default function ChatPage() {
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [streaming, setStreaming] = useState(false);
   const [debugOpen, setDebugOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pageReady, setPageReady] = useState(false);
@@ -117,6 +121,7 @@ export default function ChatPage() {
     apiMessages: ApiMessage[],
     sid: string,
     skipExtraction?: boolean,
+    stream?: boolean,
   ) {
     return {
       answers: currentAnswers,
@@ -124,6 +129,7 @@ export default function ChatPage() {
       sessionId: sid,
       propertyId: cfg.id,
       skipExtraction,
+      stream,
     };
   }
 
@@ -144,7 +150,9 @@ export default function ChatPage() {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildChatPayload(cfg, initialAnswers, [{ role: "user", content: prompt }], sid)),
+        // Greeting runs no extraction — the synthetic "(new conversation …)" prompt
+        // has nothing to extract, so skip the pointless Haiku call.
+        body: JSON.stringify(buildChatPayload(cfg, initialAnswers, [{ role: "user", content: prompt }], sid, true)),
       });
       if (res.ok) {
         const data = (await res.json()) as { reply?: string; extracted?: Extraction[]; sessionStatus?: string; pendingFields?: LandlordField[] };
@@ -322,44 +330,24 @@ export default function ChatPage() {
       content: m.text,
     }));
 
-    try {
-      const currentAnswers = answersOverride ?? answers;
-      const res = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildChatPayload(config, currentAnswers, apiHistory, sessionId, skipExtractionOverride)),
-      });
+    // Shape returned by both the "done" NDJSON line and the JSON fallback.
+    type ChatResult = {
+      reply?: string;
+      extracted?: Extraction[];
+      sessionStatus?: string;
+      debugInfo?: Record<string, unknown>;
+      pendingFields?: LandlordField[];
+    };
 
-      if (!res.ok) {
-        const errData = await res.json().catch(() => null);
-        const errMsg = (errData as { error?: string } | null)?.error ?? "Something went wrong.";
-        setMessages((prev) => [
-          ...prev,
-          { id: generateId(), role: "assistant", text: errMsg },
-        ]);
-        return;
-      }
-
-      const data = (await res.json()) as {
-        reply?: string;
-        extracted?: Extraction[];
-        sessionStatus?: string;
-        debugInfo?: Record<string, unknown>;
-        pendingFields?: LandlordField[];
-      };
-
+    // Apply the terminal state (extractions, carousel, lifecycle) — identical
+    // between the streaming and non-streaming paths.
+    const applyResult = (data: ChatResult) => {
       const extracted = data.extracted ?? [];
-      const reply = data.reply ?? "Something went wrong.";
       const status = data.sessionStatus ?? "in_progress";
 
       if (data.debugInfo) setDebugInfo(data.debugInfo);
 
-      setMessages((prev) => [
-        ...prev,
-        { id: generateId(), role: "assistant", text: reply, extracted },
-      ]);
-      
-      const applicableFields = (data.pendingFields ?? []).filter((f) => ["number", "date", "enum", "boolean"].includes(f.value_kind));
+      const applicableFields = (data.pendingFields ?? []).filter((f) => CAROUSEL_KINDS.includes(f.value_kind));
       setPendingFields(applicableFields);
       setCarouselIndex(0);
       setCarouselDrafts({});
@@ -382,13 +370,97 @@ export default function ChatPage() {
         setIsQualified(true);
         setCompleted(true);
       }
+    };
 
+    let streamMsgId: string | null = null;
+    try {
+      const currentAnswers = answersOverride ?? answers;
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildChatPayload(config, currentAnswers, apiHistory, sessionId, skipExtractionOverride, true)),
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        const errMsg = (errData as { error?: string } | null)?.error ?? "Something went wrong.";
+        setMessages((prev) => [
+          ...prev,
+          { id: generateId(), role: "assistant", text: errMsg },
+        ]);
+        return;
+      }
+
+      const contentType = res.headers.get("content-type") ?? "";
+
+      // Streaming path: NDJSON. Render an assistant bubble that grows with each
+      // "delta" line, then finalize from the single terminal "done" line.
+      if (contentType.includes("application/x-ndjson") && res.body) {
+        setStreaming(true);
+        const assistantId = generateId();
+        streamMsgId = assistantId;
+        setMessages((prev) => [...prev, { id: assistantId, role: "assistant", text: "", streaming: true }]);
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = "";
+        let doneData: ChatResult | null = null;
+
+        const processLine = (line: string) => {
+          const trimmed = line.trim();
+          if (!trimmed) return;
+          const evt = JSON.parse(trimmed) as { type: string; text?: string; error?: string } & ChatResult;
+          if (evt.type === "delta") {
+            const t = evt.text ?? "";
+            setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, text: m.text + t } : m)));
+          } else if (evt.type === "done") {
+            doneData = evt;
+          } else if (evt.type === "error") {
+            throw new Error(evt.error || "stream error");
+          }
+        };
+
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          let idx: number;
+          while ((idx = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, idx);
+            buf = buf.slice(idx + 1);
+            processLine(line);
+          }
+        }
+        if (buf.trim()) processLine(buf);
+
+        if (!doneData) throw new Error("stream ended without a done line");
+        const done: ChatResult = doneData;
+        const finalReply = done.reply ?? "Something went wrong.";
+        const finalExtracted = done.extracted ?? [];
+        setMessages((prev) =>
+          prev.map((m) => (m.id === assistantId ? { ...m, text: finalReply, extracted: finalExtracted, streaming: false } : m)),
+        );
+        applyResult(done);
+      } else {
+        // Fallback: server returned JSON (streaming disabled). Parse as before.
+        const data = (await res.json()) as ChatResult;
+        const reply = data.reply ?? "Something went wrong.";
+        const extracted = data.extracted ?? [];
+        setMessages((prev) => [
+          ...prev,
+          { id: generateId(), role: "assistant", text: reply, extracted },
+        ]);
+        applyResult(data);
+      }
     } catch {
+      // Stream errored before "done" (or a network failure) — drop any partial
+      // streaming bubble and show the standard network-error message.
       setMessages((prev) => [
-        ...prev,
+        ...prev.filter((m) => m.id !== streamMsgId),
         { id: generateId(), role: "assistant", text: "Network error — please try again." },
       ]);
     } finally {
+      setStreaming(false);
       setSending(false);
       inputRef.current?.focus();
     }
@@ -574,6 +646,9 @@ export default function ChatPage() {
                       ? <strong key={i}>{part.slice(2, -2)}</strong>
                       : part
                   )}
+                  {msg.streaming && (
+                    <span className="ml-0.5 inline-block h-3.5 w-[2px] translate-y-0.5 animate-pulse rounded-full bg-current align-baseline" aria-hidden />
+                  )}
                 </div>
               </div>
               {showDebug && msg.role === "assistant" && msg.extracted && (
@@ -582,7 +657,7 @@ export default function ChatPage() {
             </div>
           ))}
 
-          {sending && (
+          {sending && !streaming && (
             <div className="flex justify-start">
               <div className="rounded-2xl rounded-tl-sm bg-white px-4 py-3 shadow-sm">
                 <span className="flex gap-1">

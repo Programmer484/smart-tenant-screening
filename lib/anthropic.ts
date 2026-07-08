@@ -3,7 +3,7 @@ export const MODEL = "claude-opus-4-8";
 
 type CacheControl = { type: "ephemeral" };
 
-type SystemBlock = { type: "text"; text: string; cache_control?: CacheControl };
+export type SystemBlock = { type: "text"; text: string; cache_control?: CacheControl };
 
 type Tool = {
   name: string;
@@ -12,9 +12,17 @@ type Tool = {
   cache_control?: CacheControl;
   /** Enable strict schema adherence for tool input (passed through as-is). */
   strict?: boolean;
+  /**
+   * Fine-grained tool streaming: emit `input_json_delta` events eagerly as the
+   * tool input is generated, instead of buffering the whole input. Sibling
+   * field on the tool object; no beta header required. Ignored on non-stream
+   * requests, so setting it keeps the cached tools prefix identical across the
+   * streaming and non-streaming paths.
+   */
+  eager_input_streaming?: boolean;
 };
 
-type AnthropicMessage = {
+export type AnthropicMessage = {
   role: "user" | "assistant";
   content: string | AnthropicBlock[];
 };
@@ -32,11 +40,22 @@ export const HAIKU_MODEL = "claude-haiku-4-5-20251001";
 export const SONNET_MODEL = "claude-sonnet-5";
 
 export type AnthropicBlock =
-  | { type: "text"; text: string }
+  | { type: "text"; text: string; cache_control?: CacheControl }
   | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
-  | { type: "tool_result"; tool_use_id: string; content: string | AnthropicBlock[]; is_error?: boolean };
+  | { type: "tool_result"; tool_use_id: string; content: string | AnthropicBlock[]; is_error?: boolean; cache_control?: CacheControl };
 
-type AnthropicResponse = {
+/**
+ * Wrap a stable system prompt string as a single cacheable text block.
+ * The `cache_control` breakpoint marks the end of the cacheable prefix so
+ * that tools + system are reused across turns (prefix-based prompt caching).
+ * Silently ignored by the API when the prefix is below the model's minimum
+ * cacheable length (Haiku 4.5 = 4096 tokens, Sonnet 5 = 2048).
+ */
+export function cacheableSystem(text: string): SystemBlock[] {
+  return [{ type: "text", text, cache_control: { type: "ephemeral" } }];
+}
+
+export type AnthropicResponse = {
   content: AnthropicBlock[];
   stop_reason?: string;
   usage?: { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number };
@@ -92,6 +111,178 @@ export async function callClaude(
     return (await res.json()) as AnthropicResponse;
   }
   throw new Error("Unreachable");
+}
+
+/** Handlers for {@link callClaudeStream}. */
+export type StreamHandlers = {
+  /**
+   * Called once per `input_json_delta` event with that delta's fragment of the
+   * tool-input JSON (NOT the accumulated JSON). Use with a streaming JSON
+   * extractor to surface tool-input fields as they arrive.
+   */
+  onInputJsonDelta?: (partialJson: string) => void;
+};
+
+/**
+ * Streaming counterpart to {@link callClaude}. POSTs with `stream: true`, parses
+ * the SSE event stream, and resolves to the same {@link AnthropicResponse} shape
+ * (content blocks with tool_use `input` parsed, usage populated). Pre-stream HTTP
+ * errors (429/5xx/529) are retried with the same backoff as `callClaude`; errors
+ * that occur mid-stream reject the returned promise.
+ */
+export async function callClaudeStream(
+  apiKey: string,
+  opts: CallOptions,
+  handlers: StreamHandlers = {},
+): Promise<AnthropicResponse> {
+  const MAX_RETRIES = 3;
+  const INITIAL_DELAY_MS = 1000;
+
+  let res: Response | null = null;
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    res = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "x-api-key": apiKey,
+        "anthropic-version": ANTHROPIC_VERSION,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: opts.model ?? MODEL,
+        max_tokens: opts.max_tokens ?? 1024,
+        system: opts.system,
+        messages: opts.messages,
+        stream: true,
+        ...(opts.tools && { tools: opts.tools }),
+        ...(opts.tool_choice && { tool_choice: opts.tool_choice }),
+      }),
+    });
+
+    if (!res.ok) {
+      const isRetryable = [429, 500, 502, 503, 504, 529].includes(res.status);
+      if (isRetryable && attempt < MAX_RETRIES) {
+        const delay = INITIAL_DELAY_MS * Math.pow(2, attempt);
+        console.warn(`[Anthropic] HTTP ${res.status} error. Retrying in ${delay}ms...`);
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        continue;
+      }
+      const text = await res.text();
+      let errorMsg = text || res.statusText;
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed?.error?.message) errorMsg = `Anthropic Error: ${parsed.error.message}`;
+      } catch {
+        // ignore JSON parse errors
+      }
+      throw new ClaudeApiError(errorMsg, res.status);
+    }
+    break;
+  }
+
+  if (!res || !res.body) {
+    throw new ClaudeApiError("No response body from Anthropic stream", 502);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  // Accumulators, indexed by content-block index from the stream events.
+  const blocks: AnthropicBlock[] = [];
+  const toolJson: Record<number, string> = {};
+  let usage: AnthropicResponse["usage"] = undefined;
+  let stopReason: string | undefined;
+
+  const handleEvent = (event: {
+    type?: string;
+    index?: number;
+    message?: { usage?: Record<string, number> };
+    content_block?: { type?: string; id?: string; name?: string; text?: string };
+    delta?: { type?: string; text?: string; partial_json?: string; stop_reason?: string };
+    usage?: Record<string, number>;
+    error?: { message?: string };
+  }) => {
+    switch (event.type) {
+      case "message_start": {
+        const u = event.message?.usage;
+        if (u) usage = { ...u };
+        break;
+      }
+      case "content_block_start": {
+        const cb = event.content_block;
+        const idx = event.index ?? 0;
+        if (cb?.type === "tool_use") {
+          blocks[idx] = { type: "tool_use", id: cb.id ?? "", name: cb.name ?? "", input: {} };
+          toolJson[idx] = "";
+        } else if (cb?.type === "text") {
+          blocks[idx] = { type: "text", text: cb.text ?? "" };
+        }
+        break;
+      }
+      case "content_block_delta": {
+        const idx = event.index ?? 0;
+        const d = event.delta;
+        if (d?.type === "text_delta") {
+          const b = blocks[idx];
+          if (b && b.type === "text") b.text += d.text ?? "";
+        } else if (d?.type === "input_json_delta") {
+          const fragment = d.partial_json ?? "";
+          toolJson[idx] = (toolJson[idx] ?? "") + fragment;
+          handlers.onInputJsonDelta?.(fragment);
+        }
+        break;
+      }
+      case "content_block_stop": {
+        const idx = event.index ?? 0;
+        const b = blocks[idx];
+        if (b && b.type === "tool_use") {
+          const raw = toolJson[idx] ?? "";
+          try {
+            b.input = raw ? JSON.parse(raw) : {};
+          } catch {
+            b.input = {};
+          }
+        }
+        break;
+      }
+      case "message_delta": {
+        if (event.usage) usage = { ...(usage ?? {}), ...event.usage };
+        if (event.delta?.stop_reason) stopReason = event.delta.stop_reason;
+        break;
+      }
+      case "error": {
+        throw new ClaudeApiError(event.error?.message || "Anthropic stream error", 502);
+      }
+    }
+  };
+
+  // Anthropic ends the stream with a `message_stop` event (no `[DONE]` sentinel).
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let nl: number;
+    while ((nl = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, nl);
+      buffer = buffer.slice(nl + 1);
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("event:")) continue;
+      if (trimmed.startsWith("data:")) {
+        const data = trimmed.slice(5).trim();
+        if (!data) continue;
+        let event;
+        try {
+          event = JSON.parse(data);
+        } catch {
+          continue;
+        }
+        handleEvent(event);
+      }
+    }
+  }
+
+  const content = blocks.filter((b): b is AnthropicBlock => b !== undefined);
+  return { content, stop_reason: stopReason, usage };
 }
 
 export class ClaudeApiError extends Error {
