@@ -4,9 +4,18 @@ import {
   validateLandlordFieldLabel,
   validateEnumOptions,
 } from "./landlord-field";
-import type { Question } from "./question";
+import type { Question, Branch } from "./question";
 import type { PropertyVariable, PropertyLinks, AiInstructions } from "./property";
 import type { GeneratePropertyResult } from "@/app/api/generate-property/route";
+
+/**
+ * An upserted question. Unlike a stored `Question`, `branches` is OPTIONAL so
+ * "undefined vs []" is representable: `branches: undefined` PRESERVES the target
+ * question's existing branches, while an explicit array (including `[]`)
+ * REPLACES them. The ops differ always emits explicit arrays, so generated
+ * proposals always replace; manual callers can omit `branches` to leave them.
+ */
+export type UpsertQuestion = Omit<Question, "branches"> & { branches?: Branch[] };
 
 /**
  * A proposal as held client-side (and sent back as `pendingProposal`). Mirrors
@@ -16,7 +25,7 @@ export type ProposalInput = {
   newFields?: LandlordField[];
   fieldUpdates?: { id: string; addOptions: string[] }[];
   deletedFieldIds?: string[];
-  proposedQuestions?: Question[];
+  proposedQuestions?: UpsertQuestion[];
   deletedQuestionIds?: string[];
   variables?: PropertyVariable[];
   deletedVariableIds?: string[];
@@ -62,7 +71,9 @@ export function applyProposalToProperty<T extends Mergeable>(property: T, propos
       if (deleteSet.has(q.id)) continue;
       const replacement = proposedById.get(q.id);
       if (replacement) {
-        const branches = replacement.branches?.length
+        // An explicitly-provided branches array (including empty) REPLACES; an
+        // undefined branches field PRESERVES the target's existing branches.
+        const branches = replacement.branches !== undefined
           ? replacement.branches.map((b) => ({ ...b, subQuestions: walk(b.subQuestions ?? []) }))
           : q.branches.map((b) => ({ ...b, subQuestions: walk(b.subQuestions) }));
         out.push({ ...q, text: replacement.text, fieldIds: replacement.fieldIds, branches });
@@ -186,7 +197,7 @@ export function resultToProposalInput(r: GeneratePropertyResult): ProposalInput 
 export function mergeProposals(pending: ProposalInput, increment: GeneratePropertyResult): GeneratePropertyResult {
   const union = (a?: string[], b?: string[]) => Array.from(new Set([...(a ?? []), ...(b ?? [])]));
 
-  const qById = new Map<string, Question>();
+  const qById = new Map<string, UpsertQuestion>();
   for (const q of pending.proposedQuestions ?? []) qById.set(q.id, q);
   for (const q of increment.questions) qById.set(q.id, q);
 
@@ -216,11 +227,14 @@ export function mergeProposals(pending: ProposalInput, increment: GenerateProper
     newFields: Array.from(fById.values()),
     fieldUpdates: Array.from(fuById, ([id, opts]) => ({ id, addOptions: Array.from(opts) })),
     deletedFieldIds,
-    questions: Array.from(qById.values()),
+    // Normalize back to stored Question shape (branches always present). Both
+    // sources are produced by the differ, which always emits explicit arrays.
+    questions: Array.from(qById.values()).map((q) => ({ ...q, branches: q.branches ?? [] })),
     deletedQuestionIds,
     variables: increment.variables ?? pending.variables,
     deletedVariableIds: union(pending.deletedVariableIds, increment.deletedVariableIds),
     links: Object.keys(links).length ? links : undefined,
     aiInstructions: Object.keys(aiInstructions).length ? aiInstructions : undefined,
+    acceptanceChecks: increment.acceptanceChecks,
   };
 }

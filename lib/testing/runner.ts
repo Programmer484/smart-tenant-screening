@@ -25,6 +25,7 @@ export class MockOutputProvider implements OutputProvider {
 }
 
 import { POST as generateFields, buildSystemPrompt } from "@/app/api/generate-fields/route";
+import { stateFromInput } from "@/lib/proposal-ops";
 
 // Stub for the real generation provider
 export class RealGenerationOutputProvider implements OutputProvider {
@@ -62,14 +63,15 @@ export class RealGenerationOutputProvider implements OutputProvider {
       questions: data.questions,
       deletedQuestionIds: data.deletedQuestionIds,
       prompts: {
-        // Mirror the actual context sent on attempt 0 so the preview matches what the AI saw.
+        // Mirror the actual context sent to the model so the preview matches what the AI saw.
         // Note: max-fields-per-question matches DEFAULT_MAX_FIELDS_PER_QUESTION in the route.
         system: buildSystemPrompt(
-          (testCase.existingFields ?? []).map((f) => ({ id: f.id, label: f.label, value_kind: f.value_kind as string })),
-          testCase.existingQuestions ?? [],
+          stateFromInput({
+            existingFields: (testCase.existingFields ?? []).map((f) => ({ id: f.id, label: f.label, value_kind: f.value_kind as string })),
+            existingQuestions: testCase.existingQuestions ?? [],
+            variables: testCase.propertyVariables ?? [],
+          }),
           3,
-          0,
-          testCase.propertyVariables ?? [],
         ),
         user: prompt,
       },

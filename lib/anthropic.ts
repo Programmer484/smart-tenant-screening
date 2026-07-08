@@ -10,6 +10,8 @@ type Tool = {
   description: string;
   input_schema: Record<string, unknown>;
   cache_control?: CacheControl;
+  /** Enable strict schema adherence for tool input (passed through as-is). */
+  strict?: boolean;
 };
 
 type AnthropicMessage = {
