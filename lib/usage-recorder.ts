@@ -31,6 +31,20 @@ export async function recordAnthropicUsage(args: RecordAnthropicArgs): Promise<v
   try {
     const cost = computeAnthropicCost(args.model, args.usage);
     const db = createServiceClient();
+    // Surface prompt-cache effectiveness in the metadata blob too (in addition to
+    // the dedicated columns) so cache hit/miss is queryable per event.
+    const metadata: Record<string, unknown> | null =
+      args.usage.cache_read_input_tokens != null || args.usage.cache_creation_input_tokens != null
+        ? {
+            ...(args.metadata ?? {}),
+            ...(args.usage.cache_read_input_tokens != null
+              ? { cache_read_input_tokens: args.usage.cache_read_input_tokens }
+              : {}),
+            ...(args.usage.cache_creation_input_tokens != null
+              ? { cache_creation_input_tokens: args.usage.cache_creation_input_tokens }
+              : {}),
+          }
+        : (args.metadata ?? null);
     const { error } = await db.from("usage_events").insert({
       user_id: args.userId,
       property_id: args.propertyId ?? null,
@@ -42,7 +56,7 @@ export async function recordAnthropicUsage(args: RecordAnthropicArgs): Promise<v
       cache_read_tokens: args.usage.cache_read_input_tokens ?? 0,
       output_tokens: args.usage.output_tokens ?? 0,
       cost_usd: cost,
-      metadata: args.metadata ?? null,
+      metadata,
     });
     if (error) console.error("[usage] anthropic insert failed:", error.message);
   } catch (err) {
