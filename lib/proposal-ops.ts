@@ -428,7 +428,12 @@ export function applyOps(state: ProposalState, ops: ProposalOp[], options: Apply
 
       case "set_ai_instructions": {
         if (!op.instructions || typeof op.instructions !== "object") return err(i, "invalid_ai_instructions", `set_ai_instructions: instructions object is required`);
-        next.aiInstructions = { ...next.aiInstructions, ...op.instructions };
+        // The strict schema requires every key, with null meaning "unchanged" —
+        // strip nulls so they don't clobber existing values.
+        const changed = Object.fromEntries(
+          Object.entries(op.instructions).filter(([, v]) => v !== null && v !== undefined),
+        );
+        next.aiInstructions = { ...next.aiInstructions, ...changed };
         return;
       }
 
@@ -657,9 +662,23 @@ export function operationsInputSchema(): Record<string, unknown> {
     variant("set_ai_instructions", {
       instructions: {
         type: "object",
-        additionalProperties: true,
-        properties: {},
-        description: "Partial AiInstructions object with only the keys to change (e.g. rejectionPrompt, offTopicLimit).",
+        additionalProperties: false,
+        description: "AI instruction keys to change. Set keys you are NOT changing to null.",
+        properties: {
+          style: nullable({ type: "string" }),
+          rejectionPrompt: nullable({ type: "string" }),
+          greetingWithName: nullable({ type: "string" }),
+          greetingWithoutName: nullable({ type: "string" }),
+          offTopicLimit: nullable({ type: "number" }),
+          qualifiedFollowUps: nullable({ type: "number" }),
+          auditModel: nullable({ type: "string", enum: ["normal", "high"] }),
+          generationModel: nullable({ type: "string", enum: ["normal", "high"] }),
+          tenantChatModel: nullable({ type: "string", enum: ["normal", "high"] }),
+        },
+        required: [
+          "style", "rejectionPrompt", "greetingWithName", "greetingWithoutName",
+          "offTopicLimit", "qualifiedFollowUps", "auditModel", "generationModel", "tenantChatModel",
+        ],
       },
     }),
     variant("note_to_user", { text: { type: "string" } }),
@@ -679,13 +698,20 @@ export function operationsInputSchema(): Record<string, unknown> {
   };
 }
 
-/** The strict tool definition passed to callClaude. */
+/**
+ * The propose_operations tool definition passed to callClaude.
+ *
+ * Deliberately NOT strict: the API's strict compiler caps schemas at 16
+ * union-typed parameters and this op vocabulary's nullable fields exceed that.
+ * Schema conformance is enforced server-side instead — applyOps validates every
+ * op and the repair loop feeds violations back to the model — which covers
+ * everything strict mode would, plus semantic checks strict mode can't do.
+ */
 export function proposeOperationsTool(description: string) {
   return {
     name: OPERATIONS_TOOL_NAME,
     description,
     input_schema: operationsInputSchema(),
-    strict: true,
   };
 }
 
@@ -707,7 +733,7 @@ Available operations (op = one of):
 - set_variable { id, label, value, value_kind } — creates or replaces a variable.
 - delete_variable { id }
 - set_links { videoUrl?, bookingUrl? }
-- set_ai_instructions { instructions: { ...only changed keys } }
+- set_ai_instructions { instructions: { style, rejectionPrompt, greetingWithName, greetingWithoutName, offTopicLimit, qualifiedFollowUps, auditModel, generationModel, tenantChatModel } } — set keys you are NOT changing to null
 - note_to_user { text } — exactly ONE short, friendly sentence summarizing the change (no implementation detail or variable math).
 
 RULES
