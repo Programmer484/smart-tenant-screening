@@ -43,9 +43,17 @@ export function acceptanceChecksTool() {
             additionalProperties: false,
             properties: {
               answers: {
-                type: "object",
-                additionalProperties: true,
-                description: "Map of field id -> answer value (string). Use only field ids from the proposed schema.",
+                type: "array",
+                description: "Applicant answers as {fieldId, value} pairs. Use only field ids from the proposed schema; values as plain strings.",
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  properties: {
+                    fieldId: { type: "string" },
+                    value: { type: "string" },
+                  },
+                  required: ["fieldId", "value"],
+                },
               },
               expect: { type: "string", enum: ["qualified", "rejected"] },
               note: { type: "string", description: "Short explanation of why the edit implies this outcome." },
@@ -62,7 +70,7 @@ export function acceptanceChecksTool() {
 
 export const ACCEPTANCE_SYSTEM_PROMPT = `You write behavioral acceptance checks for a rental screening flow.
 Given a landlord's edit request and the PROPOSED schema (fields + questions), emit ONLY assertions the request clearly and directly implies — for example an income threshold ("reject below 3x rent"), a pet rejection, or a move-in date window.
-Each check is a set of applicant answers (keyed by field id, values as plain strings) plus the expected outcome: "qualified" (passes screening) or "rejected".
+Each check is a list of applicant answers ({fieldId, value} pairs, values as plain strings) plus the expected outcome: "qualified" (passes screening) or "rejected".
 Rules:
 - Emit 0 checks if the request implies no clear pass/fail outcome. Do NOT invent thresholds the landlord did not state.
 - Use ONLY field ids that appear in the proposed schema. Values must be valid for the field type (numbers as digits, booleans as "true"/"false", dates as YYYY-MM-DD, enums as one of the listed options).
@@ -126,11 +134,27 @@ export function sanitizeAssertions(raw: unknown, proposedFields: LandlordField[]
     if (expect !== "qualified" && expect !== "rejected") continue;
     const note = typeof rec.note === "string" ? rec.note : "";
     const answersRaw = rec.answers;
-    if (!answersRaw || typeof answersRaw !== "object" || Array.isArray(answersRaw)) continue;
+    if (!answersRaw || typeof answersRaw !== "object") continue;
+
+    // The tool emits answers as an array of {fieldId, value} pairs (free-form
+    // maps aren't allowed by the API's tool-schema validation); a plain map is
+    // still accepted for internal callers/tests.
+    let entries: Array<[string, unknown]>;
+    if (Array.isArray(answersRaw)) {
+      entries = [];
+      let wellFormed = true;
+      for (const p of answersRaw) {
+        if (!p || typeof p !== "object" || typeof (p as Record<string, unknown>).fieldId !== "string") { wellFormed = false; break; }
+        entries.push([(p as Record<string, unknown>).fieldId as string, (p as Record<string, unknown>).value]);
+      }
+      if (!wellFormed) continue;
+    } else {
+      entries = Object.entries(answersRaw as Record<string, unknown>);
+    }
 
     const answers: Record<string, string> = {};
     let valid = true;
-    for (const [fid, valRaw] of Object.entries(answersRaw as Record<string, unknown>)) {
+    for (const [fid, valRaw] of entries) {
       const field = fieldById.get(fid);
       if (!field) { valid = false; break; } // unknown field id
       const value = valRaw == null ? "" : String(valRaw);
