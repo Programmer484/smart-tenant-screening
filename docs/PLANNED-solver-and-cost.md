@@ -1,9 +1,6 @@
 # Planned work: deterministic jump-state solver & generation cost reduction
 
-Status: **not implemented** — detailed specs for two follow-ups agreed during the
-2026-07-07 question-flow review. Items 1–3 from that review (ops-based generation,
-strict-tool repair loop, proposal-time behavioral verification) are implemented on
-branch `qflow-streamline`; this doc covers items 4–5.
+Open implementation work from the July 2026 question-flow review.
 
 ---
 
@@ -117,68 +114,12 @@ Estimated size: ~150 lines solver + ~50 lines route swap + tests.
 
 ## 5. Generation cost: prompt caching + Sonnet-first model ladder
 
-### Why
+### 5a. Cache the inner generation prompt
 
-Edits currently run Opus 4.8 ($5/$25 per MTok) with a rebuilt-per-call system
-prompt. Two independent levers:
+Split the property generator’s system string into text blocks. Mark the reusable instructions and operation vocabulary with an ephemeral cache breakpoint and keep the changing property state after it. Measure the eligible prefix for each configured model. Verify a cache read on a repeated edit using the cache-token counters already recorded by the landlord-chat path.
 
-### 5a. Prompt caching
+### 5b. Escalate after unsuccessful repairs
 
-- **Restructure the generation system prompt** (post-ops rewrite it is already
-  stable-instructions-first): block 1 = fixed instructions + op vocabulary +
-  RULE_GENERATION_PROMPT (byte-identical across all calls); block 2 = property
-  state (fields/questions/variables). Pass `system` as an array of text blocks and
-  put `cache_control: {type: "ephemeral"}` on block 1. `lib/anthropic.ts` already
-  types `system: string | SystemBlock[]` — just add `cache_control?` to SystemBlock.
-- **Minimum cacheable prefix**: Opus 4.8 = 4096 tokens, Sonnet 5 = 2048. Measure
-  block 1 once with `POST /v1/messages/count_tokens`; if the instruction block is
-  under the minimum, extend the breakpoint to cover block 2's stable prefix
-  (fields rarely change between iterations either) or accept no caching on Opus.
-- **Also cache the landlord-agent system blocks** in
-  `lib/property-agent-utils.ts buildSystemBlocks()` — the agent loop re-sends the
-  full property schema on every iteration of the tool loop AND every chat turn;
-  this is the highest-traffic prefix in the app. Put the breakpoint after the
-  static instruction part, before MEMORY/DESCRIPTION (which change rarely) — or
-  after them with a second breakpoint (max 4 per request).
-- **Verify**: log `usage.cache_read_input_tokens` (already have onUsage/
-  recordAnthropicUsage plumbing — add the cache fields to the recorded metadata)
-  and check it's non-zero on the second edit within 5 minutes. If zero, diff the
-  rendered prompt bytes between two calls: usual invalidators are timestamps and
-  unsorted JSON (`JSON.stringify` of variables is insertion-ordered — make the
-  state rendering deterministic: sort fields/questions/variables by id before
-  rendering).
-- **Do NOT** put per-request content (the landlord's message, generationAttempt
-  markers) before the breakpoint.
+When default Sonnet generation exhausts its repair budget with structural errors or failed behavioral checks, pass its operations and diagnostic feedback to Opus. Preserve the high setting as a direct Opus override and explain that choice in the settings UI.
 
-Economics: cache reads ≈ 0.1× input, writes 1.25×; break-even at the second call
-within the 5-minute TTL — exactly the landlord-iterating-on-edits pattern.
-
-### 5b. Sonnet-first ladder with deterministic escalation
-
-Prerequisite: items 1–3 landed (ops + repair loop + assertion checks) — they are
-what makes failure *detectable* without a human.
-
-- In `generatePropertyProposal`: attempt with `SONNET_MODEL` (claude-sonnet-5,
-  $3/$15; intro $2/$10 through 2026-08-31). Run the full validate→repair loop
-  (max 2 repairs) INCLUDING the behavioral assertion check from item 3.
-- **Escalate to `MODEL` (Opus 4.8) only if** the Sonnet attempt still has op
-  validation errors or failed assertions after its repair budget. On escalation,
-  include the Sonnet attempt's ops + errors in the Opus prompt ("a previous
-  attempt produced these ops with these problems — produce a correct op list"),
-  which is cheaper and more reliable than a cold retry.
-- Keep `aiInstructions.generationModel === "high"` as a manual override meaning
-  "skip the ladder, go straight to Opus", but change its UI copy to "Always use
-  the most capable model (slower, ~2× cost)". Default flips to ladder.
-- **Telemetry before flipping the default**: `recordAnthropicUsage` already tags
-  metadata — add `{ladder_stage: "sonnet"|"opus_escalated", repair_iterations,
-  assertion_failures}`. Run both paths for a week; if Sonnet's escalation rate is
-  under ~20%, expected cost ≈ 0.8·Sonnet + 0.2·(Sonnet+Opus) ≈ 55–65% cheaper per
-  edit even before caching.
-- Router/audit/docs paths are untouched (already Haiku/Sonnet-routed in
-  property-agent/route.ts).
-
-### Combined expectation
-
-Ops output (smaller completions) + cache reads on iterated edits + Sonnet-first
-should take a typical $0.10 Opus edit to the $0.01–0.02 range, with Opus quality
-preserved via deterministic escalation.
+Record the actual model, escalation stage, repair count, and assertion failures. Compare total cost per edit, escalation rate, and remaining failures across representative requests before enabling automatic escalation by default.

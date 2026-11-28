@@ -1,3 +1,7 @@
+# Smart Tenant Screening
+
+Project documentation includes the [architecture](docs/ARCHITECTURE.md), [question-generation workflow](docs/question-generation.md), and [outstanding work](docs/TODO.md).
+
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
 ## Getting Started

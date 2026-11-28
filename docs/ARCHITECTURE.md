@@ -63,28 +63,29 @@ The Landlord Property Agent (`app/api/property-agent/route.ts` & `lib/property-a
 
 ## 4. Configuration Generation Engine
 
-This engine (`app/api/generate-property/route.ts` & `app/api/generate-fields/route.ts`) takes a plain English prompt and existing state, and produces a proposal. Rather than asking the model for a whole-document JSON blob, generation is **operation-based**: the model emits a list of small, validated edits (`lib/proposal-ops.ts`) that are applied transactionally, and a server-side validate→repair loop surfaces errors back to the model instead of silently dropping bad output.
+This engine (`app/api/generate-property/route.ts` & `app/api/generate-fields/route.ts`) takes a plain English prompt and existing state, and produces a proposal. Rather than asking the model for a whole-document JSON blob, generation is **operation-based**: the model emits a list of small, validated edits (`lib/proposal-ops.ts`) that are applied to a cloned working state, and a server-side validate→repair loop surfaces errors back to the model instead of silently dropping bad output.
 
 ### 4.1. Conversational Clarification
 There is no separate preflight route. When the request is ambiguous, the Property Setup Agent (§3) simply asks the landlord a clarifying question in the chat loop and waits — it only calls `propose_property_changes` (which drives this engine) once it has enough context.
 
 ### 4.2. Operation Vocabulary (`lib/proposal-ops.ts`)
-The model targets a strict tool named `propose_operations` whose input is an ordered `operations` array. The op vocabulary (discriminated on `op`) covers every mutation:
+The model targets a tool named `propose_operations` whose input is an ordered `operations` array. The op vocabulary (discriminated on `op`) covers every mutation:
 `add_field`, `update_enum_field`, `delete_field`, `add_question`, `update_question`, `delete_question`, `add_branch`, `update_branch`, `delete_branch`, `set_variable`, `delete_variable`, `set_links`, `set_ai_instructions`, and `note_to_user` (a single friendly summary shown to the landlord).
 
-The tool is declared with `strict: true` and `tool_choice` forced to the tool, so the model returns schema-valid structured input rather than free text. Key transforms:
-- `stateFromInput(...)` normalizes the incoming flat state (assigning stable ids to existing branches so ops can target them) into a `ProposalState`. The system prompt is rendered **from that state** (stable instructions first, volatile state last, to prepare for prompt caching).
+The request forces a `propose_operations` call. The operation schema exceeds the provider’s strict-mode union limit, so the server validates the returned operations. [Tool definition](../lib/proposal-ops.ts#L704)
+
+- `stateFromInput` assigns fresh branch IDs for the generation request. The landlord-chat handoff supplies top-level questions and shallow branch data. Reconstruction starts each branch with empty subquestions, so an edit to an existing parent can lose follow-ups. [Handoff and merge implications](question-generation.md#9-the-most-important-implementation-gap-i-found)
 - `applyOps(state, ops)` deep-clones the state and applies ops **in order** (so a later op can reference something an earlier op created, e.g. `add_field` then `add_question`). Every op is validated with the *same* checks used elsewhere (`validateBranchCondition`, enum/operator rules, field-reference and `{{variable}}` resolution, max-fields-per-question). Invalid ops are returned as machine-readable `OpError`s; a final referential-integrity sweep catches breakage introduced by deletions.
 - `diffToResult(before, after)` converts the two states back into the legacy `GeneratePropertyResult` shape (`newFields`, `fieldUpdates`, `deletedFieldIds`, `questions` upserts, `deletedQuestionIds`, `variables`, `links`, `aiInstructions`, `notesToUser`), so `lib/apply-proposal.ts`, `RuleProposalModal.tsx`, and the property-agent route are unchanged.
 
 ### 4.3. Validate → Repair Loop
-`runOpsGeneration()` calls the model, runs `applyOps`, and if any errors remain sends them back as a `tool_result` (`is_error: true`) instructing the model to re-emit **only** corrected/additional ops (the ops that already applied cleanly are kept as committed state). This repeats up to **2 repair iterations**. If errors still remain, generation **throws** with the numbered error list — surfaced to the landlord as a generation failure — rather than silently dropping invalid branches or fields. (This replaces the old whole-document JSON parsing, `repairJson`, the orphan-field repair second call, and `sanitizeQuestions`' silent branch-dropping in these routes; `sanitizeQuestions` remains exported for other callers.)
+`runOpsGeneration()` calls the model, runs `applyOps`, and if any errors remain sends them back as a `tool_result` (`is_error: true`) instructing the model to re-emit **only** corrected/additional ops. The candidate state carries forward into up to two repairs. Some update handlers assign individual properties before another property fails validation, so the next attempt can inherit a partial update. Structural errors remaining after the final attempt fail the invocation.
 
 The loop also accepts an **extra-validation hook** so failures beyond op validity can be fed back into the same repair cycle. It is exposed on `GeneratePropertyInput` as:
 ```ts
 extraValidation?: (result: GeneratePropertyResult) => string[]
 ```
-It runs each iteration once the ops apply cleanly; any strings it returns are treated as feedback and re-drive the model (within the 2-iteration budget). A follow-up slice uses this to feed *behavioral assertion failures* back into generation. `generate-fields` reuses the same `runOpsGeneration` loop, scoped to fields/questions/variables, and still returns `{ ok, newFields, questions, deletedQuestionIds }` (its max-fields limit is now a normal validation error inside the loop).
+It runs each iteration once the ops apply cleanly; any strings it returns are treated as feedback and re-drive the model (within the 2-iteration budget). The property generator uses this to feed *behavioral assertion failures* back into generation. `generate-fields` reuses the same `runOpsGeneration` loop, scoped to fields/questions/variables, and still returns `{ ok, newFields, questions, deletedQuestionIds }` (its max-fields limit is now a normal validation error inside the loop).
 
 ### 4.4. Review & Apply
 The UI presents a modal (`RuleProposalModal.tsx`). If the landlord accepts, the engine's `applyProposal` merges the changes via a strict algorithm:
@@ -100,7 +101,7 @@ The UI presents a modal (`RuleProposalModal.tsx`). If the landlord accepts, the 
 Proposal generation includes a deterministic **acceptance-verification** pass so the generated flow is checked against the landlord's stated intent before they ever see it. It is wired inside `generatePropertyProposal`, so every caller (the direct route and the property-agent tool) benefits.
 
 - **Generate once (Haiku).** After the *first* clean ops application (via `runOpsGeneration`'s `onFirstApply` hook), one `HAIKU_MODEL` call targets a strict `generate_acceptance_checks` tool (`lib/testing/acceptance-checks.ts`). Its input is the landlord's edit description plus the compact PROPOSED schema (fields + questions); its output is 0–4 assertions `{ answers: Record<fieldId,string>, expect: "qualified" | "rejected", note }`. The prompt asks it to assert only outcomes the request clearly implies (income thresholds, pet rejections, date windows). The Haiku usage is recorded through the existing `onUsage` callback. The whole step is wrapped in try/catch: if the Haiku call fails, generation proceeds with **no** assertions — verification must never break generation.
-- **Sanitize deterministically.** `sanitizeAssertions` drops any assertion referencing an unknown field id, a value failing `isValidExtraction` for the field's kind, an empty answers map, or an invalid `expect`. A bad assertion can therefore never produce a false failure.
+- **Sanitize deterministically.** `sanitizeAssertions` drops any assertion referencing an unknown field id, a value failing `isValidExtraction` for the field's kind, an empty answers map, or an invalid `expect`. A schema-valid assertion can still misinterpret the requested behavior.
 - **Verify via `extraValidation` → repair loop.** Each surviving assertion is run with `walkWithAnswers` against the PROPOSED tree. A mismatch produces a feedback string like `Acceptance check failed: with answers {monthly_income: "2000"} expected rejected but walker ended qualified (note: "…")`, returned from the `extraValidation` hook so the repair loop re-drives the model within the normal 2-iteration budget. Assertions that end `pending` are inconclusive and skipped.
 - **Warning semantics (never throw).** Op-validation errors still throw after budget exhaustion. Assertion failures do **not**: `runOpsGeneration` returns leftover soft `extraValidation` feedback as `warnings` instead of throwing when no op errors remain. The final authoritative pass/fail is attached to `GeneratePropertyResult.acceptanceChecks`; the modal surfaces any failing ones as a visible warning banner ("The generated flow may not match your intent: …").
 
@@ -108,7 +109,7 @@ Proposal generation includes a deterministic **acceptance-verification** pass so
 
 ## 5. Tenant Screening Chat Engine
 
-This engine (`app/api/chat/route.ts`, `lib/chat-engine.ts`) conducts the tenant interview. The AI does **NOT** make the final qualification decision; it only extracts data. The deterministic Rule Engine evaluates the data.
+This engine (`app/api/chat/route.ts`, `lib/chat-engine.ts`) conducts the tenant interview. Models extract candidate field values and phrase tenant replies. The rule engine and interview walker evaluate accepted answers and select the next action.
 
 ### Logic Flow:
 1. **State Normalization:** The applicant's chat history and the property configuration are sent to the server. Counters (`offTopicCount`, `qualifiedFollowUpCount`) are loaded from Supabase.
