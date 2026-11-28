@@ -46,23 +46,46 @@ export type ProposalState = {
   notesToUser: string[];
 };
 
+export type ExistingQuestion = {
+  id: string;
+  text: string;
+  fieldIds: string[];
+  sort_order?: number;
+  recapture?: boolean;
+  branches?: {
+    id?: string;
+    condition: BranchCondition;
+    outcome: string;
+    customMessage?: string;
+    subQuestions?: ExistingQuestion[];
+  }[];
+};
+
 export type StateInput = {
   existingFields: { id: string; label: string; value_kind: string; options?: string[] }[];
-  existingQuestions: {
-    id: string;
-    text: string;
-    fieldIds: string[];
-    recapture?: boolean;
-    branches?: { condition: { fieldId: string; operator: string; value: string }; outcome: string; customMessage?: string }[];
-  }[];
+  existingQuestions: ExistingQuestion[];
   variables: PropertyVariable[];
   links?: Partial<PropertyLinks>;
   aiInstructions?: Partial<AiInstructions>;
 };
 
-/** Build a fully-normalized ProposalState from the flat generation input.
- *  Branch ids are assigned here (the raw input carries none) so the rendered
- *  prompt and the op vocabulary can reference existing branches precisely. */
+function normalizeQuestion(q: ExistingQuestion, index: number): Question {
+  return {
+    id: q.id,
+    text: q.text,
+    fieldIds: [...q.fieldIds],
+    sort_order: q.sort_order ?? index,
+    branches: (q.branches ?? []).map((b) => ({
+      id: b.id ?? generateId(),
+      condition: { fieldId: b.condition.fieldId, operator: b.condition.operator, value: String(b.condition.value) },
+      outcome: (VALID_OUTCOMES as string[]).includes(b.outcome) ? (b.outcome as BranchOutcome) : "continue",
+      subQuestions: (b.subQuestions ?? []).map(normalizeQuestion),
+      ...(b.customMessage ? { customMessage: b.customMessage } : {}),
+    })),
+    ...(q.recapture !== undefined ? { recapture: q.recapture } : {}),
+  };
+}
+
 export function stateFromInput(input: StateInput): ProposalState {
   const fields: LandlordField[] = input.existingFields.map((f) => ({
     id: f.id,
@@ -73,24 +96,9 @@ export function stateFromInput(input: StateInput): ProposalState {
     ...(Array.isArray(f.options) ? { options: f.options } : {}),
   }));
 
-  const questions: Question[] = input.existingQuestions.map((q, i) => ({
-    id: q.id,
-    text: q.text,
-    fieldIds: [...q.fieldIds],
-    sort_order: i,
-    branches: (q.branches ?? []).map((b) => ({
-      id: generateId(),
-      condition: { fieldId: b.condition.fieldId, operator: b.condition.operator, value: String(b.condition.value) },
-      outcome: (VALID_OUTCOMES as string[]).includes(b.outcome) ? (b.outcome as BranchOutcome) : "continue",
-      subQuestions: [] as Question[],
-      ...(b.customMessage ? { customMessage: b.customMessage } : {}),
-    })),
-    ...(q.recapture ? { recapture: true as const } : {}),
-  }));
-
   return {
     fields,
-    questions,
+    questions: input.existingQuestions.map(normalizeQuestion),
     variables: input.variables.map((v) => ({ ...v })),
     links: { videoUrl: input.links?.videoUrl ?? "", bookingUrl: input.links?.bookingUrl ?? "" },
     aiInstructions: { ...(input.aiInstructions ?? {}) },

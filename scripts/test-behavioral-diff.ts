@@ -5,12 +5,14 @@
  * []-vs-undefined replace/preserve fix.
  * Run: npx tsx scripts/test-behavioral-diff.ts
  */
+import { isDeepStrictEqual } from "node:util";
+import { stateFromInput, applyOps, diffToResult } from "../lib/proposal-ops";
 import type { LandlordField } from "../lib/landlord-field";
 import type { Question, Branch } from "../lib/question";
 import type { PropertyVariable, PropertyLinks, AiInstructions } from "../lib/property";
 import { computeBehavioralDiff, renderRejectPath, type BehavioralState } from "../lib/testing/behavioral-diff";
 import { sanitizeAssertions } from "../lib/testing/acceptance-checks";
-import { applyProposalToProperty, type UpsertQuestion } from "../lib/apply-proposal";
+import { applyProposalToProperty, resultToProposalInput, type UpsertQuestion } from "../lib/apply-proposal";
 
 let passed = 0;
 let failed = 0;
@@ -114,6 +116,30 @@ const incomeField: LandlordField = { id: "monthly_income", label: "Monthly Incom
   const preserved = applyProposalToProperty(baseProperty, { proposedQuestions: [noBranchUpsert] });
   check("undefined branches PRESERVES existing", preserved.questions[0].branches.length === 1, preserved.questions[0].branches);
   check("undefined branches still applies text change", preserved.questions[0].text === "Pets (reworded)?");
+}
+
+// A wording-only edit must round-trip the whole stored tree through generation and approval.
+{
+  const details = branch("b_details", "has_pets", "==", "true", "followups");
+  const followup = branch("b_confirm", "has_pets", "==", "true", "followups");
+  followup.subQuestions = [{ ...q("q_confirm", "Still bringing a pet?", ["has_pets"], 3), recapture: true }];
+  details.subQuestions = [
+    q("q_details", "Are you bringing a pet?", ["has_pets"], 2, [followup]),
+    q("q_other", "Any other pets?", ["has_pets"], 4),
+  ];
+  const parent = { ...q("q_pets", "Pets?", ["has_pets"], 0, [details]), recapture: true };
+  const saved = {
+    fields: [petsField], questions: [parent], variables: [],
+    links: { videoUrl: "", bookingUrl: "" }, aiInstructions: {} as AiInstructions,
+  };
+  const before = stateFromInput({ existingFields: saved.fields, existingQuestions: saved.questions, variables: [] });
+  const text = "Will you bring any pets?";
+  const { state, errors } = applyOps(before, [{ op: "update_question", id: parent.id, text }]);
+  const result = diffToResult(before, state);
+  const expected = [{ ...parent, text }];
+  check("wording edit preserves the full tree in the generated proposal", !errors.length && isDeepStrictEqual(result.questions, expected));
+  const approved = applyProposalToProperty(saved, resultToProposalInput(result));
+  check("approval changes only the parent wording", isDeepStrictEqual(approved.questions, expected));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

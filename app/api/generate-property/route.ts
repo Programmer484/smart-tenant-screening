@@ -9,6 +9,7 @@ import type { AiInstructions as AiInstructionsType } from "@/lib/property";
 import {
   type ProposalOp,
   type ProposalState,
+  type ExistingQuestion,
   DEFAULT_MAX_FIELDS_PER_QUESTION,
   stateFromInput,
   applyOps,
@@ -42,13 +43,6 @@ function log(label: string, data?: unknown) {
     console.log(`[generate-property ${ts}] ${label}`);
   }
 }
-
-type ExistingQuestion = {
-  id: string;
-  text: string;
-  fieldIds: string[];
-  branches?: { condition: { fieldId: string; operator: string; value: string }; outcome: string; customMessage?: string }[];
-};
 
 // ---------------------------------------------------------------------------
 // State rendering (volatile — kept LAST in the prompt)

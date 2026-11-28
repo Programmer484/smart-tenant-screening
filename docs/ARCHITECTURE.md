@@ -74,7 +74,7 @@ The model targets a tool named `propose_operations` whose input is an ordered `o
 
 The request forces a `propose_operations` call. The operation schema exceeds the provider’s strict-mode union limit, so the server validates the returned operations. [Tool definition](../lib/proposal-ops.ts#L704)
 
-- `stateFromInput` assigns fresh branch IDs for the generation request. The landlord-chat handoff supplies top-level questions and shallow branch data. Reconstruction starts each branch with empty subquestions, so an edit to an existing parent can lose follow-ups. [Handoff and merge implications](question-generation.md#9-the-most-important-implementation-gap-i-found)
+- Landlord chat supplies the full existing question tree to `stateFromInput`. The generator can reference existing branch IDs and nested questions when drafting edits. [Editing existing question trees](../lib/proposal-ops.ts)
 - `applyOps(state, ops)` deep-clones the state and applies ops **in order** (so a later op can reference something an earlier op created, e.g. `add_field` then `add_question`). Every op is validated with the *same* checks used elsewhere (`validateBranchCondition`, enum/operator rules, field-reference and `{{variable}}` resolution, max-fields-per-question). Invalid ops are returned as machine-readable `OpError`s; a final referential-integrity sweep catches breakage introduced by deletions.
 - `diffToResult(before, after)` converts the two states back into the legacy `GeneratePropertyResult` shape (`newFields`, `fieldUpdates`, `deletedFieldIds`, `questions` upserts, `deletedQuestionIds`, `variables`, `links`, `aiInstructions`, `notesToUser`), so `lib/apply-proposal.ts`, `RuleProposalModal.tsx`, and the property-agent route are unchanged.
 

@@ -259,12 +259,7 @@ Reply with EXACTLY one token: EDIT, PROPERTY, DOCS, or OTHER.`;
             const generated = await generatePropertyProposal(key, {
               description: prompt,
               existingFields: property.fields.filter((f) => !f.archived).map((f) => ({ id: f.id, label: f.label, value_kind: f.value_kind, options: f.options })),
-              existingQuestions: property.questions.map((q) => ({
-                id: q.id,
-                text: q.text,
-                fieldIds: q.fieldIds,
-                branches: q.branches.map((b) => ({ condition: b.condition, outcome: b.outcome, customMessage: b.customMessage })),
-              })),
+              existingQuestions: property.questions,
               variables: property.variables,
               links: property.links,
               aiInstructions: property.aiInstructions,
