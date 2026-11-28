@@ -4,12 +4,12 @@
  * proposal like the evaluator page does, and captures it for review. Costs real API money.
  *
  *   npx tsx --env-file=.env.local scripts/eval-question-flows.ts [--model haiku|sonnet|opus] [--effort low|medium|high]
- *     [--runs N] [--scenarios id,id] [--budget USD] [--out file.json] [--judge] [--scenario-file f.json]
+ *     [--runs N] [--scenarios id,id] [--budget USD] [--out file.json] [--scenario-file f.json]
  *
  * Without --model/--effort it runs the production GENERATION_MODEL/GENERATION_EFFORT.
  * Overrides rewrite only the generation request in flight (fetch interception),
- * so production code keeps one source of truth for the model. --judge also runs
- * the LLM judge (MODEL) on every step.
+ * so production code keeps one source of truth for the model. Grading is done by
+ * reviewing the --out file (a person or the coding agent), not an API judge.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { generatePropertyProposal } from "../app/api/generate-property/route";
@@ -17,7 +17,6 @@ import { applyProposalToProperty, resultToProposalInput } from "../lib/apply-pro
 import { GENERATION_EFFORT, GENERATION_MODEL, HAIKU_MODEL, MODEL, SONNET_MODEL } from "../lib/anthropic";
 import { computeAnthropicCost, type ModelUsage } from "../lib/pricing";
 import { questionScenarios, type Interview } from "../lib/testing/question-scenarios";
-import { evaluateOutput } from "../lib/testing/evaluator";
 
 const key = process.env.CLAUDE_API_KEY;
 if (!key) { console.error("CLAUDE_API_KEY not set"); process.exit(1); }
@@ -30,7 +29,6 @@ const effort = arg("effort") ?? GENERATION_EFFORT;
 const runs = Number(arg("runs") ?? 1);
 const budget = Number(arg("budget") ?? 1);
 const only = arg("scenarios")?.split(",");
-const judge = argv.includes("--judge");
 
 let spent = 0;
 const realFetch = globalThis.fetch;
@@ -52,7 +50,7 @@ globalThis.fetch = async (url, init) => {
 type StepResult = {
   run: number; scenarioName: string; prompt: string; requirements: string[];
   before: Interview; proposal?: Awaited<ReturnType<typeof generatePropertyProposal>>;
-  scenario: string; step: number; error?: string; seconds: number; usd: number; judge?: { pass: boolean; score: number; failed: string[] }; after: Interview };
+  scenario: string; step: number; error?: string; seconds: number; usd: number; after: Interview };
 
 async function runScenario(scenario: (typeof questionScenarios)[number], run: number): Promise<StepResult[]> {
   const results: StepResult[] = [];
@@ -74,21 +72,11 @@ async function runScenario(scenario: (typeof questionScenarios)[number], run: nu
       error = err instanceof Error ? err.message.slice(0, 300) : String(err);
     }
     const seconds = (Date.now() - started) / 1000;
-    let judged: StepResult["judge"];
-    if (judge && !error) {
-      const g = await evaluateOutput(key!, {
-        id: scenario.id, name: scenario.name, prompt: step.prompt, requirements: step.requirements,
-        description: "Evaluate the accepted edit using the complete before and after interviews and the proposed changes.",
-        existingQuestions: before.questions, existingFields: before.fields,
-      }, { ...proposal, before, after: state } as Parameters<typeof evaluateOutput>[2]);
-      if (g.usage) usage.push(g.usage);
-      judged = { pass: g.pass, score: g.score, failed: g.failedRequirements };
-    }
     const usd = usage.reduce((s, u) => s + computeAnthropicCost(u.model, u), 0);
     spent += usd;
     results.push({ run, scenarioName: scenario.name, prompt: step.prompt, requirements: step.requirements,
-      before, proposal, scenario: scenario.id, step: i, error, seconds, usd, judge: judged, after: state });
-    console.log(`${error ? "generation error" : "captured"} ${scenario.id}#${i + 1} ${seconds.toFixed(0)}s $${usd.toFixed(4)}${judged ? ` judge=${judged.pass ? "pass" : "fail"}(${judged.score})` : ""}`);
+      before, proposal, scenario: scenario.id, step: i, error, seconds, usd, after: state });
+    console.log(`${error ? "generation error" : "captured"} ${scenario.id}#${i + 1} ${seconds.toFixed(0)}s $${usd.toFixed(4)}`);
   }
   return results;
 }
@@ -111,7 +99,7 @@ async function main() {
     `$${spent.toFixed(3)} total, $${(spent / steps.length).toFixed(4)}/step, ` +
     `median ${seconds[Math.floor(seconds.length / 2)].toFixed(0)}s, max ${seconds.at(-1)!.toFixed(0)}s`);
   const out = arg("out");
-  if (out) writeFileSync(out, JSON.stringify({ model, effort, runs, judgeEnabled: judge, spent, steps }, null, 2));
+  if (out) writeFileSync(out, JSON.stringify({ model, effort, runs, spent, steps }, null, 2));
 }
 
 main().catch((err) => { console.error(err); process.exit(1); });
