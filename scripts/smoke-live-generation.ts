@@ -4,6 +4,7 @@
  * Haiku acceptance checks. Run: CLAUDE_API_KEY=... npx tsx scripts/smoke-live-generation.ts
  */
 import { generatePropertyProposal } from "../app/api/generate-property/route";
+import { computeAnthropicCost } from "../lib/pricing";
 
 const key = process.env.CLAUDE_API_KEY;
 if (!key) { console.error("CLAUDE_API_KEY not set"); process.exit(1); }
@@ -25,14 +26,16 @@ async function main() {
     variables: [],
     links: { videoUrl: "", bookingUrl: "" },
     aiInstructions: {},
-    onUsage: (u) => usages.push(JSON.stringify(u)),
+    onUsage: (u, model) => {
+      usages.push(JSON.stringify(u));
+      console.log(`  ${model}: ${JSON.stringify(u)} ≈ $${computeAnthropicCost(model, u).toFixed(4)}`);
+    },
   });
 
   check("has new fields", r1.newFields.length >= 2, r1.newFields);
   check("has questions", r1.questions.length >= 1, r1.questions.length);
   const allBranches = r1.questions.flatMap((q) => q.branches ?? []);
   check("has at least one reject branch", allBranches.some((b) => b.outcome === "reject"), allBranches);
-  check("notesToUser present", r1.notesToUser.length > 0, r1.notesToUser);
   const checks = r1.acceptanceChecks ?? [];
   console.log(`  acceptance checks: ${checks.length} (${checks.filter((c) => c.passed).length} passed)`);
   check("no failing acceptance checks", checks.every((c) => c.passed), checks.filter((c) => !c.passed));

@@ -1,6 +1,7 @@
 import type { ChatTestCase } from "./chatTestCases";
 import { evaluateChatTranscript, type EvaluationResult } from "./evaluator";
-import { POST as chatRoute } from "@/app/api/chat/route";
+import { respondToTenant } from "@/app/api/chat/route";
+import { DEFAULT_LINKS, resolveAiInstructions } from "@/lib/property";
 
 export type ChatTurnResult = {
   userMessage: string;
@@ -70,13 +71,13 @@ export async function runChatTest(
       const turnMessages = [...messages, { role: "user" as const, content: userMsg }];
       const body = buildBody(testCase, answers, turnMessages);
 
-      const req = new Request("http://localhost/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-
-      const res = await chatRoute(req);
+      // The route loads config from the database by propertyId; tests drive the
+      // conversation logic directly with the case's fixed property instead.
+      const p = testCase.property;
+      const res = await respondToTenant(apiKey, {
+        title: body.title, description: body.description, fields: p.fields, questions: p.questions,
+        links: DEFAULT_LINKS, ai: resolveAiInstructions(p.aiInstructions), variables: p.variables ?? [],
+      }, body, { sessionId: null, propertyId: null, bindSessionCookie: false });
       const data = (await res.json()) as ChatRouteResponse;
 
       if (data.error) {

@@ -31,7 +31,7 @@ export function acceptanceChecksTool() {
   return {
     name: ACCEPTANCE_TOOL_NAME,
     description:
-      "Emit 0-4 behavioral assertions that the landlord's edit request clearly implies (income thresholds, pet rejections, date windows). Each assertion pairs a concrete set of applicant answers (keyed by field id) with the expected screening outcome.",
+      "Emit behavioral assertions covering every pass/fail rule the landlord states (thresholds, limits, exceptions, date windows). Each assertion pairs a concrete set of applicant answers (keyed by field id) with the expected screening outcome.",
     input_schema: {
       type: "object",
       additionalProperties: false,
@@ -69,12 +69,16 @@ export function acceptanceChecksTool() {
 }
 
 export const ACCEPTANCE_SYSTEM_PROMPT = `You write behavioral acceptance checks for a rental screening flow.
-Given a landlord's edit request and the PROPOSED schema (fields + questions), emit ONLY assertions the request clearly and directly implies — for example an income threshold ("reject below 3x rent"), a pet rejection, or a move-in date window.
+You get the landlord's request, the EXISTING flow (rules already in place before this request), and the field schema after the edit. You do NOT see the new branches — write checks from what the landlord means, not from how the flow was built.
 Each check is a list of applicant answers ({fieldId, value} pairs, values as plain strings) plus the expected outcome: "qualified" (passes screening) or "rejected".
 Rules:
-- Emit 0 checks if the request implies no clear pass/fail outcome. Do NOT invent thresholds the landlord did not state.
-- Use ONLY field ids that appear in the proposed schema. Values must be valid for the field type (numbers as digits, booleans as "true"/"false", dates as YYYY-MM-DD, enums as one of the listed options).
-- Provide answers for every field the flow needs to reach the outcome you expect.
+- If the request states or changes any pass/fail rule, emit 4-8 checks. Emit 0 only when the request has no pass/fail effect (wording, settings, collecting info).
+- Test boundaries: just inside and just outside every limit (e.g. limit 2 → test 2 and 3; minimum 9 months → test 8, 9 and 10).
+- When rules combine several conditions (e.g. furnished × early exit × lease length), cover each combination that changes the outcome.
+- On an edit, also re-test existing rules the request did not change, so loopholes introduced by the edit are caught.
+- Do NOT invent thresholds the landlord did not state.
+- Use ONLY field ids from the schema. Values must be valid for the field type (numbers as digits, booleans as "true"/"false", dates as YYYY-MM-DD, enums as one of the listed options).
+- Give answers for every field the flow could ask on the way to the outcome.
 - Keep each note to one short sentence.`;
 
 function renderFieldsCompact(fields: LandlordField[]): string {
@@ -103,17 +107,18 @@ function renderQuestionsCompact(questions: Question[], depth = 0): string {
 }
 
 /** Build the user message describing the edit + proposed schema for the Haiku pass. */
-export function buildAcceptancePrompt(description: string, after: BehavioralState): string {
+export function buildAcceptancePrompt(description: string, before: BehavioralState, after: BehavioralState): string {
+  // ponytail: proposed branches hidden so checks aren't anchored to the flow under test
   return `LANDLORD EDIT REQUEST:
 ${description}
 
-PROPOSED FIELDS:
+EXISTING FLOW (before this request):
+${before.questions.length ? renderQuestionsCompact(before.questions) : "  (none)"}
+
+FIELD SCHEMA (after the edit):
 ${renderFieldsCompact(after.fields)}
 
-PROPOSED QUESTIONS (in order, with branches):
-${renderQuestionsCompact(after.questions)}
-
-Call the ${ACCEPTANCE_TOOL_NAME} tool with the acceptance checks this edit clearly implies.`;
+Call the ${ACCEPTANCE_TOOL_NAME} tool with the acceptance checks.`;
 }
 
 /**

@@ -5,6 +5,18 @@ import { resolveVarTokens } from "./condition-utils";
 // Matches: {{key}}  or  {{key}} +/-/* N  or  {{key}} +/-/* {{key2}}
 const EXPR_RE = /^\{\{([a-z][a-z0-9_]*)\}\}(?:\s*([+\-*])\s*(?:(\d+(?:\.\d+)?)|\{\{([a-z][a-z0-9_]*)\}\}))?$/;
 
+/**
+ * Rewrite arithmetic written inside the braces ("{{availability_date - 30}}")
+ * to the supported form ("{{availability_date}} - 30"). Models write the former
+ * naturally; left as-is it never resolves and compares as a raw string.
+ */
+export function canonicalExpr(expr: string): string {
+  return expr.replace(
+    /\{\{\s*([a-z][a-z0-9_]*)\s*([+\-*])\s*(\d+(?:\.\d+)?|[a-z][a-z0-9_]*)\s*\}\}/gi,
+    (_, key, op, rhs) => `{{${key}}} ${op} ${/^\d/.test(rhs) ? rhs : `{{${rhs}}}`}`,
+  );
+}
+
 export function extractTokens(expr: string): { fields: string[]; variables: string[] } {
   const variables = Array.from(expr.matchAll(/\{\{([a-zA-Z_][a-zA-Z0-9_]*)\}\}/g)).map((m) => m[1]);
   const noVars = expr.replace(/\{\{[a-zA-Z0-9_]+\}\}/g, "");
@@ -98,7 +110,11 @@ export function evaluateExpression(
   return resolveExpression(expr, variables, value_kind);
 }
 
-/** Evaluates a single rule. Returns true if the applicant PASSES. */
+/**
+ * Evaluates a single rule. Returns true if the condition MATCHES (the branch fires).
+ * An answer or target that can't be parsed never matches — e.g. a move-in date of "ASAP"
+ * must not trigger a Reject rule. Same convention as an unanswered field.
+ */
 function satisfies(
   actual: string,
   operator: string,
@@ -108,7 +124,7 @@ function satisfies(
   if (value_kind === "number") {
     const a = Number(actual);
     const t = Number(target);
-    if (isNaN(a) || isNaN(t)) return true;
+    if (isNaN(a) || isNaN(t)) return false;
     switch (operator) {
       case "==": return a === t;
       case "!=": return a !== t;
@@ -122,7 +138,7 @@ function satisfies(
   if (value_kind === "date") {
     const a = Date.parse(actual);
     const t = Date.parse(target);
-    if (isNaN(a) || isNaN(t)) return true;
+    if (isNaN(a) || isNaN(t)) return false;
     switch (operator) {
       case "==": return a === t;
       case "!=": return a !== t;
@@ -144,7 +160,7 @@ function satisfies(
     case "!=": return actual.toLowerCase() !== target.toLowerCase();
   }
 
-  return true;
+  return false; // unknown operator for this kind — never match
 }
 
 
@@ -183,6 +199,7 @@ export function evalBranchCondition(
   answers: Record<string, string>,
   variables: PropertyVariable[] = [],
 ): boolean {
+  condition = { ...condition, value: canonicalExpr(condition.value) };
   const lhsTokens = extractTokens(condition.fieldId);
   const rhsTokens = extractTokens(condition.value);
   const allFieldIds = [...lhsTokens.fields, ...rhsTokens.fields];

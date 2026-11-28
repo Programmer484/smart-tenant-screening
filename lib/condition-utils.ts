@@ -1,7 +1,9 @@
+import { toDisplay } from "./token-text";
 import type { LandlordField } from "@/lib/landlord-field";
 import type { PropertyVariable } from "@/lib/property";
 import { operatorLabel, OPERATORS_BY_KIND } from "@/lib/landlord-rule";
 import type { Question } from "@/lib/question";
+import { canonicalExpr } from "@/lib/rule-engine";
 
 const BRANCH_EXPR_RE = /^\{\{([a-z][a-z0-9_]*)\}\}/;
 
@@ -23,7 +25,7 @@ export function validateBranchCondition(
   const ops = OPERATORS_BY_KIND[field.value_kind];
   if (!ops?.includes(cond.operator)) return `invalid operator "${cond.operator}" for ${field.value_kind}`;
 
-  const val = cond.value.trim();
+  const val = canonicalExpr(cond.value.trim());
   if (!val) return "value is required";
 
   // Variable expression — validate existence and type match
@@ -39,6 +41,9 @@ export function validateBranchCondition(
 
   if (field.value_kind === "number" && isNaN(Number(val))) return "value must be a number";
   if (field.value_kind === "boolean" && val !== "true" && val !== "false") return "value must be true or false";
+  if (field.value_kind === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+    return "value must be a YYYY-MM-DD date or a variable expression like {{availability_date}} - 30";
+  }
   if (field.value_kind === "enum" && field.options?.length && !field.options.includes(val)) {
     return `value "${val}" not in enum options [${field.options.join(", ")}]`;
   }
@@ -78,27 +83,20 @@ export function resolveVarTokens(text: string, variables: PropertyVariable[]): s
   });
 }
 
-/** Replaces bare field-id tokens inside an expression (e.g. "total_adult_occupants + 0") with their human labels. */
-export function resolveFieldTokens(text: string, fields: LandlordField[]): string {
-  return text.replace(/\b[a-zA-Z_][a-zA-Z0-9_]*\b/g, (word) => {
-    const f = fields.find((x) => x.id === word);
-    return f ? (f.label || word) : word;
-  });
-}
-
 export function describeCondition(
   cond: { fieldId: string; operator: string; value: string },
   fields: LandlordField[],
   variables: PropertyVariable[] = [],
 ): string {
   const field = fields.find((f) => f.id === cond.fieldId);
-  const label = field?.label ?? resolveFieldTokens(cond.fieldId, fields) ?? "?";
+  // Same [Field] / {Variable} notation the editor uses, so summaries read like what was typed.
+  const label = field?.label ?? toDisplay(cond.fieldId, fields, variables);
   if (field?.value_kind === "boolean") {
     const isYes = cond.value === "true";
     const expected = cond.operator === "!=" ? !isYes : isYes;
     return `${label} is ${expected ? "Yes" : "No"}`;
   }
   const op = operatorLabel(cond.operator, field?.value_kind);
-  const displayValue = variables.length ? resolveVarTokens(cond.value, variables) : cond.value;
+  const displayValue = toDisplay(cond.value, fields, variables, !field || field.value_kind === "number");
   return `${label} ${op} ${displayValue || "…"}`;
 }

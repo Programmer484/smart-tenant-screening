@@ -1,5 +1,8 @@
+import { collectRefs } from "./references";
 import {
   type LandlordField,
+  type FieldUpdate,
+  applyFieldUpdate,
   validateLandlordFieldId,
   validateLandlordFieldLabel,
   validateEnumOptions,
@@ -23,7 +26,7 @@ export type UpsertQuestion = Omit<Question, "branches"> & { branches?: Branch[] 
  */
 export type ProposalInput = {
   newFields?: LandlordField[];
-  fieldUpdates?: { id: string; addOptions: string[] }[];
+  fieldUpdates?: FieldUpdate[];
   deletedFieldIds?: string[];
   proposedQuestions?: UpsertQuestion[];
   deletedQuestionIds?: string[];
@@ -31,7 +34,6 @@ export type ProposalInput = {
   deletedVariableIds?: string[];
   links?: Partial<PropertyLinks>;
   aiInstructions?: Partial<AiInstructions>;
-  notesToUser?: string[];
 };
 
 type Mergeable = {
@@ -42,16 +44,6 @@ type Mergeable = {
   aiInstructions: AiInstructions;
 };
 
-function collectQuestionTexts(qs: Question[]): string[] {
-  const out: string[] = [];
-  for (const q of qs) {
-    out.push(q.text);
-    for (const b of q.branches) out.push(...collectQuestionTexts(b.subQuestions));
-  }
-  return out;
-}
-
-const VAR_RE = /\{\{([a-z][a-z0-9_]*)/g;
 
 /**
  * Returns a copy of `property` with `proposal` applied — the same merge rules the
@@ -88,26 +80,20 @@ export function applyProposalToProperty<T extends Mergeable>(property: T, propos
   (function collect(qs: Question[]) {
     for (const q of qs) { existingIds.add(q.id); for (const b of q.branches) collect(b.subQuestions); }
   })(property.questions);
-  for (const pq of proposal.proposedQuestions ?? []) {
-    if (!existingIds.has(pq.id) && !deleteSet.has(pq.id)) questions.push({ ...pq, branches: pq.branches ?? [] });
+  // New top-level questions go back to the position the generator placed them at
+  // (their sort_order is their index in the proposed flow); without one they append.
+  const added = (proposal.proposedQuestions ?? [])
+    .filter((pq) => !existingIds.has(pq.id) && !deleteSet.has(pq.id))
+    .sort((a, b) => (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity));
+  for (const pq of added) {
+    const at = typeof pq.sort_order === "number" ? Math.min(pq.sort_order, questions.length) : questions.length;
+    questions.splice(at, 0, { ...pq, branches: pq.branches ?? [] });
   }
   const mergedQuestions = questions.map((q, i) => ({ ...q, sort_order: i }));
 
   // 2. References that survive in the merged tree — deletions are honored only
   //    when the id is no longer referenced.
-  const refdFields = new Set<string>();
-  const refdVars = new Set<string>();
-  (function scan(qs: Question[]) {
-    for (const q of qs) {
-      for (const fid of q.fieldIds) refdFields.add(fid);
-      for (const m of q.text.matchAll(VAR_RE)) refdVars.add(m[1]);
-      for (const b of q.branches) {
-        refdFields.add(b.condition.fieldId);
-        for (const m of String(b.condition.value).matchAll(VAR_RE)) refdVars.add(m[1]);
-        scan(b.subQuestions);
-      }
-    }
-  })(mergedQuestions);
+  const { fields: refdFields, variables: refdVars } = collectRefs(mergedQuestions);
 
   // 3. Fields: add valid new ones, merge enum option additions, drop safe deletions.
   let fields = property.fields;
@@ -125,14 +111,10 @@ export function applyProposalToProperty<T extends Mergeable>(property: T, propos
     fields = [...fields, ...validNew];
   }
   if (proposal.fieldUpdates?.length) {
-    const updatesById = new Map(proposal.fieldUpdates.map((u) => [u.id, u.addOptions]));
+    const updatesById = new Map(proposal.fieldUpdates.map((u) => [u.id, u]));
     fields = fields.map((f) => {
-      const adds = updatesById.get(f.id);
-      if (!adds || f.value_kind !== "enum") return f;
-      const seen = new Set((f.options ?? []).map((o) => o.toLowerCase()));
-      const options = [...(f.options ?? [])];
-      for (const a of adds) if (!seen.has(a.toLowerCase())) { options.push(a); seen.add(a.toLowerCase()); }
-      return { ...f, options };
+      const u = updatesById.get(f.id);
+      return u ? applyFieldUpdate(f, u) : f;
     });
   }
   const safeFieldDeletes = new Set((proposal.deletedFieldIds ?? []).filter((id) => !refdFields.has(id)));
@@ -143,11 +125,9 @@ export function applyProposalToProperty<T extends Mergeable>(property: T, propos
   const safeVarDeletes = new Set((proposal.deletedVariableIds ?? []).filter((id) => !refdVars.has(id)));
   if (Array.isArray(proposal.variables) || safeVarDeletes.size > 0) {
     if (Array.isArray(proposal.variables)) {
-      const allTexts = collectQuestionTexts(property.questions);
+      const stillUsed = collectRefs(property.questions).variables;
       const proposalKeys = new Set(proposal.variables.map((v) => v.id));
-      const protectedVars = property.variables.filter(
-        (v) => !proposalKeys.has(v.id) && allTexts.some((t) => t.includes(`{{${v.id}}}`)),
-      );
+      const protectedVars = property.variables.filter((v) => !proposalKeys.has(v.id) && stillUsed.has(v.id));
       variables = [...protectedVars, ...proposal.variables];
     } else {
       variables = [...variables];
@@ -184,7 +164,6 @@ export function resultToProposalInput(r: GeneratePropertyResult): ProposalInput 
     deletedVariableIds: r.deletedVariableIds,
     links: r.links,
     aiInstructions: r.aiInstructions,
-    notesToUser: r.notesToUser,
   };
 }
 
@@ -205,11 +184,15 @@ export function mergeProposals(pending: ProposalInput, increment: GenerateProper
   for (const f of pending.newFields ?? []) fById.set(f.id, f);
   for (const f of increment.newFields) fById.set(f.id, f);
 
-  const fuById = new Map<string, Set<string>>();
+  // Options union; the latest label wins.
+  const fuById = new Map<string, FieldUpdate>();
   for (const u of [...(pending.fieldUpdates ?? []), ...increment.fieldUpdates]) {
-    const set = fuById.get(u.id) ?? new Set<string>();
-    for (const o of u.addOptions) set.add(o);
-    fuById.set(u.id, set);
+    const prev = fuById.get(u.id);
+    fuById.set(u.id, {
+      id: u.id,
+      addOptions: Array.from(new Set([...(prev?.addOptions ?? []), ...u.addOptions])),
+      ...((u.label ?? prev?.label) ? { label: u.label ?? prev?.label } : {}),
+    });
   }
 
   const links = { ...(pending.links ?? {}), ...(increment.links ?? {}) };
@@ -223,9 +206,8 @@ export function mergeProposals(pending: ProposalInput, increment: GenerateProper
   for (const id of deletedQuestionIds) qById.delete(id);
 
   return {
-    notesToUser: increment.notesToUser?.length ? increment.notesToUser : (pending.notesToUser ?? []),
     newFields: Array.from(fById.values()),
-    fieldUpdates: Array.from(fuById, ([id, opts]) => ({ id, addOptions: Array.from(opts) })),
+    fieldUpdates: Array.from(fuById.values()),
     deletedFieldIds,
     // Normalize back to stored Question shape (branches always present). Both
     // sources are produced by the differ, which always emits explicit arrays.

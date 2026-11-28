@@ -39,6 +39,8 @@ type WalkContext = {
   answers: Record<string, string>;
   variables: PropertyVariable[];
   visited: WalkStep[];
+  /** When set, recapture questions not in it count as unanswered (mirrors chat-engine walkTree). */
+  completedQIds?: Set<string>;
 };
 
 function recordVisit(visited: WalkStep[], step: WalkStep): void {
@@ -58,6 +60,13 @@ function walkLevel(qs: Question[], ctx: WalkContext): WalkTerminal | null {
 
   for (const q of sorted) {
     recordVisit(ctx.visited, { questionId: q.id });
+
+    // Same rule as the tenant chat (chat-engine walkTree): branches run only
+    // once the question's own fields are answered.
+    const missing = q.recapture && ctx.completedQIds && !ctx.completedQIds.has(q.id)
+      ? [...q.fieldIds]
+      : q.fieldIds.filter((fid) => ctx.answers[fid] === undefined || ctx.answers[fid] === "");
+    if (missing.length) return { kind: "pending", questionId: q.id, missingFieldIds: missing };
 
     const matchingBranch: Branch | undefined = q.branches.find((b) =>
       evalBranchCondition(b.condition, ctx.fields, ctx.answers, ctx.variables),
@@ -89,19 +98,6 @@ function walkLevel(qs: Question[], ctx: WalkContext): WalkTerminal | null {
       const sub = walkLevel(matchingBranch.subQuestions, ctx);
       if (sub) return sub;
     }
-
-    const allFilled = q.fieldIds.every(
-      (fid) => ctx.answers[fid] !== undefined && ctx.answers[fid] !== "",
-    );
-    if (!allFilled) {
-      return {
-        kind: "pending",
-        questionId: q.id,
-        missingFieldIds: q.fieldIds.filter(
-          (fid) => ctx.answers[fid] === undefined || ctx.answers[fid] === "",
-        ),
-      };
-    }
   }
 
   return null;
@@ -128,8 +124,9 @@ export function walkWithAnswers(
   fields: LandlordField[],
   variables: PropertyVariable[],
   answers: Record<string, string>,
+  completedQIds?: Set<string>,
 ): WalkTrace {
-  const ctx: WalkContext = { fields, answers, variables, visited: [] };
+  const ctx: WalkContext = { fields, answers, variables, visited: [], completedQIds };
   const terminal = walkLevel(questions, ctx);
   return {
     visited: ctx.visited,

@@ -4,7 +4,8 @@ import { FIELD_GENERATION_PROMPT } from "@/lib/landlord-field";
 import { type Question, QUESTION_GENERATION_PROMPT } from "@/lib/question";
 import type { PropertyVariable, PropertyLinks, AiInstructions } from "@/lib/property";
 import { OPERATORS_BY_KIND, RULE_GENERATION_PROMPT } from "@/lib/landlord-rule";
-import { callClaude, MODEL, SONNET_MODEL, HAIKU_MODEL, type AnthropicBlock } from "@/lib/anthropic";
+import type { ModelUsage } from "@/lib/pricing";
+import { callClaude, GENERATION_EFFORT, GENERATION_MODEL, HAIKU_MODEL, type Effort, type AnthropicBlock, type SystemBlock } from "@/lib/anthropic";
 import type { AiInstructions as AiInstructionsType } from "@/lib/property";
 import {
   type ProposalOp,
@@ -13,6 +14,7 @@ import {
   DEFAULT_MAX_FIELDS_PER_QUESTION,
   stateFromInput,
   applyOps,
+  emptyFollowupBranches,
   diffToResult,
   proposeOperationsTool,
   OPERATIONS_TOOL_NAME,
@@ -78,11 +80,11 @@ function renderQuestions(questions: Question[], depth = 0): string {
 
 /**
  * System prompt for op-based property generation. Stable instructions come
- * FIRST (guidelines, field/question/rule grammar, op vocabulary); the volatile
- * property state comes LAST — this ordering prepares for prompt caching later.
+ * FIRST (guidelines, field/question/rule grammar, op vocabulary) as a cached
+ * block; the volatile property state comes LAST as a separate, uncached block.
  */
-export function buildSystemPrompt(state: ProposalState, maxFieldsPerQuestion: number): string {
-  let prompt = `You are a rental application assistant. Given a landlord's instruction, update the property's screening configuration by emitting a list of operations.
+export function buildSystemPrompt(state: ProposalState, maxFieldsPerQuestion: number): SystemBlock[] {
+  const stable = `You are a rental application assistant. Given a landlord's instruction, update the property's screening configuration by emitting a list of operations.
 You can change: Data Fields, Interview Questions (with conditional branches), Variables, Links, and AI Settings.
 
 IMPORTANT GUIDELINES:
@@ -101,9 +103,10 @@ You may delete fields, questions, branches, and variables, but the result must s
 
 ${OP_VOCABULARY_PROMPT}
 
-EXISTING STATE:
 `;
 
+  let prompt = `EXISTING STATE:
+`;
   if (state.fields.length > 0) prompt += `\nEXISTING FIELDS:\n${renderFields(state.fields)}\n`;
   if (state.questions.length > 0) prompt += `\nEXISTING QUESTIONS:\n${renderQuestions(state.questions)}\n`;
   if (state.variables.length > 0) {
@@ -112,21 +115,20 @@ EXISTING STATE:
       .join("\n")}\n`;
   }
 
-  return prompt;
+  return [
+    { type: "text", text: stable, cache_control: { type: "ephemeral" } },
+    { type: "text", text: prompt },
+  ];
 }
 
 // ---------------------------------------------------------------------------
 // Exported types (preserved for apply-proposal.ts / property-agent route)
 // ---------------------------------------------------------------------------
 
-export type FieldUpdate = {
-  id: string;
-  /** New enum options to add to an existing enum field. Existing options are preserved. */
-  addOptions: string[];
-};
+export type { FieldUpdate } from "@/lib/landlord-field";
+import type { FieldUpdate } from "@/lib/landlord-field";
 
 export type GeneratePropertyResult = {
-  notesToUser: string[];
   newFields: LandlordField[];
   fieldUpdates: FieldUpdate[];
   /** Existing fields the AI wants to remove. */
@@ -153,9 +155,8 @@ export type GeneratePropertyInput = {
   variables: PropertyVariable[];
   links: PropertyLinks;
   aiInstructions: Partial<AiInstructions>;
-  generationModelOverride?: string;
   /** Called once per internal Claude call with the raw usage object. */
-  onUsage?: (usage: NonNullable<Awaited<ReturnType<typeof callClaude>>["usage"]>) => void;
+  onUsage?: (usage: NonNullable<Awaited<ReturnType<typeof callClaude>>["usage"]>, model: string) => void;
   /**
    * Reusable repair hook. Runs each loop iteration once the ops apply cleanly:
    * given the resulting proposal it returns human-readable error strings. A
@@ -173,14 +174,15 @@ export type GeneratePropertyInput = {
 const MAX_REPAIR_ITERATIONS = 2;
 
 export type OpsGenerationParams = {
-  system: string;
+  system: string | SystemBlock[];
   userPrompt: string;
   baseState: ProposalState;
   model: string;
+  effort?: Effort;
   toolDescription: string;
   maxFieldsPerQuestion?: number;
   extraValidation?: (result: GeneratePropertyResult) => string[];
-  onUsage?: (usage: NonNullable<Awaited<ReturnType<typeof callClaude>>["usage"]>) => void;
+  onUsage?: (usage: NonNullable<Awaited<ReturnType<typeof callClaude>>["usage"]>, model: string) => void;
   /**
    * Invoked once, awaited, right after the FIRST clean ops application (before
    * `extraValidation` runs that iteration). Lets a caller do async setup — e.g.
@@ -194,7 +196,11 @@ export type OpsGenerationParams = {
 function parseOps(input: unknown): ProposalOp[] {
   const rec = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
   const arr = Array.isArray(rec.operations) ? rec.operations : [];
-  return arr.filter((o): o is ProposalOp => typeof o === "object" && o !== null && typeof (o as { op?: unknown }).op === "string");
+  return arr
+    .filter((o): o is ProposalOp => typeof o === "object" && o !== null && typeof (o as { op?: unknown }).op === "string")
+    // The strict tool schema has the model send null for "not changing"; applyOps
+    // treats only undefined that way, so drop top-level nulls here.
+    .map((o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null)) as ProposalOp);
 }
 
 /**
@@ -212,45 +218,67 @@ export async function runOpsGeneration(
   params: OpsGenerationParams,
 ): Promise<{ result: GeneratePropertyResult; ops: ProposalOp[]; warnings: string[] }> {
   const tool = proposeOperationsTool(params.toolDescription);
+  // Rolling message breakpoint: the latest user/tool_result block carries the
+  // only message cache_control (system holds the other), so repair iteration N
+  // reads iteration N-1's tools+system+state+history prefix from cache.
+  const userBlock = { type: "text" as const, text: params.userPrompt, cache_control: { type: "ephemeral" as const } };
+  let breakpoint: { cache_control?: { type: "ephemeral" } } = userBlock;
   const messages: { role: "user" | "assistant"; content: string | AnthropicBlock[] }[] = [
-    { role: "user", content: params.userPrompt },
+    { role: "user", content: [userBlock] },
   ];
 
   let workingState = params.baseState;
   let allOps: ProposalOp[] = [];
   let firstApplyDone = false;
+  const preexistingEmpty = new Set(emptyFollowupBranches(params.baseState.questions));
 
   for (let iter = 0; iter <= MAX_REPAIR_ITERATIONS; iter++) {
     const resp = await callClaude(key, {
       model: params.model,
+      effort: params.effort,
       system: params.system,
       messages,
       tools: [tool],
-      tool_choice: { type: "tool", name: OPERATIONS_TOOL_NAME },
-      max_tokens: 8192,
+      requiredTool: OPERATIONS_TOOL_NAME,
     });
-    if (params.onUsage && resp.usage) params.onUsage(resp.usage);
+    if (params.onUsage && resp.usage) params.onUsage(resp.usage, params.model);
 
     const toolUse = resp.content.find(
       (b): b is Extract<AnthropicBlock, { type: "tool_use" }> => b.type === "tool_use" && b.name === OPERATIONS_TOOL_NAME,
     );
-    if (!toolUse) throw new Error("AI did not call propose_operations");
+    if (!toolUse) {
+      // tool_choice can't be forced on 5.5 models, so a text-only reply gets one nudge per remaining iteration.
+      if (iter === MAX_REPAIR_ITERATIONS) throw new Error("AI did not call propose_operations");
+      log(`iteration ${iter}: no tool call, nudging`);
+      messages.push({ role: "assistant", content: resp.content });
+      messages.push({ role: "user", content: `Respond by calling the ${OPERATIONS_TOOL_NAME} tool with the operations for the request above.` });
+      continue;
+    }
 
-    const ops = parseOps(toolUse.input);
+    // Repair turns sometimes re-send ops that already applied; re-applying them would fail as duplicates.
+    const applied = new Set(allOps.map((o) => JSON.stringify(o)));
+    const ops = parseOps(toolUse.input).filter((o) => !applied.has(JSON.stringify(o)));
+    // An empty first answer is almost always a miss (the landlord asked for a change); retry once.
+    const emptyFirst = allOps.length === 0 && ops.length === 0 && iter === 0;
     const { state, errors } = applyOps(workingState, ops, { maxFieldsPerQuestion: params.maxFieldsPerQuestion });
     const result = diffToResult(params.baseState, state);
 
     const opErrorStrings = errors.map((e) => (e.opIndex >= 0 ? `op #${e.opIndex} — ${e.message}` : e.message));
+    for (const key of emptyFollowupBranches(state.questions)) {
+      if (!preexistingEmpty.has(key)) opErrorStrings.push(`branch ${key} has outcome followups but no sub-questions; add its sub-question (add_question with parent) or change the outcome`);
+    }
 
     // First clean ops application: run the caller's async setup once (e.g.
     // generate acceptance checks) before evaluating extra validation.
-    if (errors.length === 0 && !firstApplyDone) {
+    if (errors.length === 0 && !firstApplyDone && !emptyFirst) {
       firstApplyDone = true;
       if (params.onFirstApply) await params.onFirstApply(result);
     }
 
-    const extra = errors.length === 0 && params.extraValidation ? params.extraValidation(result) : [];
-    const feedback = [...opErrorStrings, ...extra];
+    const extra = errors.length === 0 && !emptyFirst && params.extraValidation ? params.extraValidation(result) : [];
+    const feedback = emptyFirst
+      ? ["No operations were emitted. Emit the operations that implement the request; only an empty list if nothing at all needs to change."]
+      : [...opErrorStrings, ...extra];
 
     if (feedback.length === 0) {
       return { result, ops: [...allOps, ...ops], warnings: [] };
@@ -273,19 +301,18 @@ export async function runOpsGeneration(
     workingState = state;
     allOps = [...allOps, ...ops];
     messages.push({ role: "assistant", content: resp.content });
-    messages.push({
-      role: "user",
-      content: [
-        {
-          type: "tool_result",
-          tool_use_id: toolUse.id,
-          is_error: true,
-          content: `Some operations were invalid or the proposal needs adjustment. Valid operations were kept. Re-emit ONLY corrected or additional operations to fix these issues (do not repeat the ones that already applied):\n${feedback
-            .map((f, n) => `${n + 1}. ${f}`)
-            .join("\n")}`,
-        },
-      ],
-    });
+    const toolResult = {
+      type: "tool_result" as const,
+      tool_use_id: toolUse.id,
+      is_error: true,
+      content: `Some operations were invalid or the proposal needs adjustment. Valid operations were kept. Re-emit ONLY corrected or additional operations to fix these issues (do not repeat the ones that already applied):\n${feedback
+        .map((f, n) => `${n + 1}. ${f}`)
+        .join("\n")}`,
+      cache_control: { type: "ephemeral" as const },
+    };
+    delete breakpoint.cache_control; // move, don't accumulate (API max 4 breakpoints)
+    breakpoint = toolResult;
+    messages.push({ role: "user", content: [toolResult] });
   }
 
   throw new Error("unreachable");
@@ -302,18 +329,18 @@ const PROPOSE_OPS_TOOL_DESCRIPTION =
 async function generateAcceptanceChecks(
   key: string,
   description: string,
+  before: BehavioralState,
   after: BehavioralState,
   onUsage: GeneratePropertyInput["onUsage"],
 ): Promise<AcceptanceAssertion[]> {
   const resp = await callClaude(key, {
     model: HAIKU_MODEL,
     system: ACCEPTANCE_SYSTEM_PROMPT,
-    messages: [{ role: "user", content: buildAcceptancePrompt(description, after) }],
+    messages: [{ role: "user", content: buildAcceptancePrompt(description, before, after) }],
     tools: [acceptanceChecksTool()],
-    tool_choice: { type: "tool", name: ACCEPTANCE_TOOL_NAME },
-    max_tokens: 1024,
+    requiredTool: ACCEPTANCE_TOOL_NAME,
   });
-  if (onUsage && resp.usage) onUsage(resp.usage);
+  if (onUsage && resp.usage) onUsage(resp.usage, HAIKU_MODEL);
 
   const toolUse = resp.content.find(
     (b): b is Extract<AnthropicBlock, { type: "tool_use" }> => b.type === "tool_use" && b.name === ACCEPTANCE_TOOL_NAME,
@@ -326,15 +353,14 @@ export async function generatePropertyProposal(
   key: string,
   input: GeneratePropertyInput,
 ): Promise<GeneratePropertyResult> {
-  const { description, existingFields, existingQuestions, variables, links, aiInstructions, generationModelOverride, onUsage, extraValidation } = input;
+  const { description, existingFields, existingQuestions, variables, links, aiInstructions, onUsage, extraValidation } = input;
 
-  const usedModel = generationModelOverride === "high" ? MODEL : SONNET_MODEL;
   const baseState = stateFromInput({ existingFields, existingQuestions, variables, links, aiInstructions });
   const system = buildSystemPrompt(baseState, DEFAULT_MAX_FIELDS_PER_QUESTION);
 
   const userPrompt = `${description}
 
-Call the ${OPERATIONS_TOOL_NAME} tool with the operations needed to satisfy this. Include exactly one short note_to_user summarizing the change in a friendly way.`;
+Call the ${OPERATIONS_TOOL_NAME} tool with the operations needed to satisfy this.`;
 
   // Derive the PROPOSED behavioral state (fields/questions/variables after the
   // result is applied to the base) using the same merge the client uses.
@@ -359,7 +385,7 @@ Call the ${OPERATIONS_TOOL_NAME} tool with the operations needed to satisfy this
   const onFirstApply = async (result: GeneratePropertyResult) => {
     // Verification must NEVER break generation — swallow any failure.
     try {
-      assertions = await generateAcceptanceChecks(key, description, afterState(result), onUsage);
+      assertions = await generateAcceptanceChecks(key, description, baseMergeable, afterState(result), onUsage);
       log(`generated ${assertions.length} acceptance check(s)`);
     } catch (err) {
       log("acceptance check generation failed; proceeding without", err instanceof Error ? err.message : String(err));
@@ -376,7 +402,8 @@ Call the ${OPERATIONS_TOOL_NAME} tool with the operations needed to satisfy this
     system,
     userPrompt,
     baseState,
-    model: usedModel,
+    model: GENERATION_MODEL,
+    effort: GENERATION_EFFORT,
     toolDescription: PROPOSE_OPS_TOOL_DESCRIPTION,
     maxFieldsPerQuestion: DEFAULT_MAX_FIELDS_PER_QUESTION,
     extraValidation: composedExtraValidation,
@@ -408,17 +435,18 @@ export async function POST(req: Request) {
   const description = String(rec.description || "").trim();
   if (!description) return NextResponse.json({ error: "Missing description" }, { status: 400 });
 
+  const usage: ModelUsage[] = [];
   try {
     const result = await generatePropertyProposal(key, {
+      onUsage: (u, model) => usage.push({ model, ...u }),
       description,
       existingFields: Array.isArray(rec.existingFields) ? rec.existingFields : [],
       existingQuestions: Array.isArray(rec.existingQuestions) ? rec.existingQuestions : [],
       variables: Array.isArray(rec.variables) ? rec.variables : [],
       links: rec.links && typeof rec.links === "object" ? (rec.links as PropertyLinks) : { videoUrl: "", bookingUrl: "" },
       aiInstructions: rec.aiInstructions && typeof rec.aiInstructions === "object" ? (rec.aiInstructions as Partial<AiInstructions>) : {},
-      generationModelOverride: typeof rec.generationModelOverride === "string" ? rec.generationModelOverride : undefined,
     });
-    return NextResponse.json({ ok: true, ...result });
+    return NextResponse.json({ ok: true, ...result, usage });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Generation failed";
     return NextResponse.json({ error: msg }, { status: 502 });

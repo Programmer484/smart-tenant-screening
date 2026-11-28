@@ -29,6 +29,27 @@ This system stores only scalar (single-value) fields — no arrays, lists, or ne
 5. GROUP BY ENTITY: Link all fields about the same entity to the same question when practical (e.g. occupant_2_name and occupant_2_relationship together).
 
 6. INFER, DON'T ASK TWICE: If a required fact can be inferred from an existing field's value (e.g. child presence from a relationship field value of "Child"), do NOT add a redundant boolean to ask for it again. Branch directly on the relationship field value instead.
+
+7. YES/NO FOR RULES: When a rule accepts or rejects on whether something applies (has a dog, smokes, has an eviction), store it as a boolean field ("Do you have a dog?" -> has_dog) and branch on == true/false. Never branch on a free-text field with == for this: text must match exactly, so an answer like "a dog and a cat" would not equal "dog" and the rule would silently miss it. Use an enum only when the applicant picks exactly one option from a fixed list.
+
+NAMING (fields AND variables):
+Labels appear as chips in the landlord's rule editor, so they must be short and scannable.
+- Label: the shortest clear noun phrase, 1-3 words, sentence case. No questions, no parentheticals, no trailing punctuation.
+    Good: "Total occupants"   Bad: "Number of people living in the unit (including applicant)"
+    Good: "Has pets"          Bad: "Do you have any pets?"
+- Put clarifications and units ("including yourself", "before taxes", "in months") in the QUESTION TEXT, not the label.
+- Id: snake_case version of the label, ≤ 3 words. Booleans start with has_/is_/can_. Money is monthly unless stated (monthly_income, not income_per_month_usd).
+- Reuse an existing field or variable if one already means the same thing; never create near-duplicates (total_occupants vs occupant_count).
+
+Typical fields (reuse these names when they fit):
+  total_occupants (number) "Total occupants"      monthly_income (number) "Monthly income"
+  move_in_date (date) "Move-in date"              has_pets (boolean) "Has pets"
+  pet_count (number) "Pet count"                  is_smoker (boolean) "Smoker"
+  has_eviction (boolean) "Prior eviction"         employment_status (enum) "Employment status"
+  credit_score (number) "Credit score"            lease_months (number) "Lease length"
+Typical variables (landlord policy values, referenced as {{id}}):
+  monthly_rent "Monthly rent"   min_income "Minimum income"   income_multiple "Income multiple"
+  max_occupants "Max occupants" availability_date "Available from"   max_pets "Max pets"   security_deposit "Deposit"
 `.trim();
 
 export type LandlordField = {
@@ -43,6 +64,29 @@ export type LandlordField = {
   /** Archived fields are kept for historical answer data but hidden from the AI and field picker */
   archived?: boolean;
 };
+
+/** An edit to an existing field: add enum options and/or rename its label.
+ *  The id never changes — answers, questions and rules are keyed by it. */
+export type FieldUpdate = {
+  id: string;
+  /** New enum options to add to an existing enum field. Existing options are preserved. */
+  addOptions: string[];
+  /** New display label. */
+  label?: string;
+};
+
+/** Apply a FieldUpdate to a field: dedupe-merge enum options, rename label. */
+export function applyFieldUpdate(f: LandlordField, u: FieldUpdate): LandlordField {
+  let next = f;
+  if (u.label?.trim()) next = { ...next, label: u.label.trim() };
+  if (u.addOptions.length && f.value_kind === "enum") {
+    const seen = new Set((f.options ?? []).map((o) => o.toLowerCase()));
+    const options = [...(f.options ?? [])];
+    for (const a of u.addOptions) if (!seen.has(a.toLowerCase())) { options.push(a); seen.add(a.toLowerCase()); }
+    next = { ...next, options };
+  }
+  return next;
+}
 
 /** The built-in name field — always present on every property */
 export const NAME_FIELD: LandlordField = {

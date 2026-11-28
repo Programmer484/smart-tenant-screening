@@ -1,5 +1,5 @@
 export const ANTHROPIC_VERSION = "2023-06-01";
-export const MODEL = "claude-opus-4-8";
+export const MODEL = "claude-opus-5-5";
 
 type CacheControl = { type: "ephemeral" };
 
@@ -33,11 +33,82 @@ type CallOptions = {
   messages: AnthropicMessage[];
   max_tokens?: number;
   tools?: Tool[];
-  tool_choice?: { type: string; name?: string };
+  /**
+   * Tool the model must answer with. 5.5 models reject a forced `tool_choice`,
+   * so this leaves tool_choice at its `auto` default and adds a system instruction naming the tool. The model
+   * can still answer in text: callers must handle a missing tool_use block.
+   */
+  requiredTool?: string;
+  /** Haiku 5.5 only (Opus/Sonnet 5.5 reject it): for tiny-output calls where thinking would eat max_tokens. */
+  thinking?: { type: "disabled" };
+  /** Thinking depth / token spend. API default: Sonnet 5.5 "high", Opus and Haiku 5.5 "medium". */
+  effort?: Effort;
 };
 
-export const HAIKU_MODEL = "claude-haiku-4-5-20251001";
-export const SONNET_MODEL = "claude-sonnet-5";
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+
+export const HAIKU_MODEL = "claude-haiku-5-5";
+export const SONNET_MODEL = "claude-sonnet-5-5";
+
+// Model per task. The question evaluator and test runners call the same code
+// paths, so they always run these too.
+/** Turning a landlord's request into flow edits: /api/generate-property and the agent's propose tool. */
+// Picked with scripts/eval-question-flows.ts (2026-11-28): on the adult/child/bike/lease
+// scenarios Haiku 5.5 (medium and high) missed rules (child count, lease minimums, edit
+// spillover) even with stricter prompts; Sonnet at low built correct branches at
+// ~$0.04/step and 14s median. A wrong flow costs the landlord minutes, so Sonnet wins.
+export const GENERATION_MODEL = SONNET_MODEL;
+export const GENERATION_EFFORT: Effort = "low";
+/**
+ * The landlord agent's own conversation on EDIT and PROPERTY (Q&A / audit) turns.
+ * Haiku here kept asking clarifying questions instead of drafting clear requests
+ * (scripts/landlord-walkthrough.ts), so this stays on Sonnet.
+ */
+export const AGENT_MODEL = SONNET_MODEL;
+/**
+ * Tenant screening replies (/api/chat respond phase) and answer extraction (always HAIKU_MODEL).
+ * Picked with scripts/eval-tenant-chat.ts (2026-11-28): Haiku at low passed every scripted
+ * applicant (ambiguous pay, corrections, breed-only pets, injection, off-topic limit) at
+ * ~1/6 the cost of Sonnet.
+ */
+export const TENANT_CHAT_MODEL = HAIKU_MODEL;
+export const TENANT_CHAT_EFFORT: Effort = "low";
+export const EXTRACT_EFFORT: Effort = "low";
+
+/**
+ * Request headers + body shared by callClaude and callClaudeStream.
+ * Thinking is on by default on every 5.5 model and counts toward max_tokens,
+ * hence the 16K default. Opus/Sonnet get server-side refusal fallbacks
+ * (Haiku 5.5 has none).
+ */
+function buildRequest(apiKey: string, opts: CallOptions, stream: boolean) {
+  const model = opts.model ?? MODEL;
+  const fallback = model !== HAIKU_MODEL;
+  const system: string | SystemBlock[] = opts.requiredTool
+    ? [...(typeof opts.system === "string" ? [{ type: "text" as const, text: opts.system }] : opts.system),
+       { type: "text", text: `Respond only by calling the \`${opts.requiredTool}\` tool.` }]
+    : opts.system;
+  return {
+    method: "POST",
+    headers: {
+      "x-api-key": apiKey,
+      "anthropic-version": ANTHROPIC_VERSION,
+      "content-type": "application/json",
+      ...(fallback && { "anthropic-beta": "server-side-fallback-2026-07-01" }),
+    },
+    body: JSON.stringify({
+      model,
+      max_tokens: opts.max_tokens ?? 16000,
+      system,
+      messages: opts.messages,
+      ...(stream && { stream: true }),
+      ...(fallback && { fallbacks: "default" }),
+      ...(opts.tools && { tools: opts.tools }),
+      ...(opts.thinking && { thinking: opts.thinking }),
+      ...(opts.effort && { output_config: { effort: opts.effort } }),
+    }),
+  };
+}
 
 export type AnthropicBlock =
   | { type: "text"; text: string; cache_control?: CacheControl }
@@ -49,7 +120,7 @@ export type AnthropicBlock =
  * The `cache_control` breakpoint marks the end of the cacheable prefix so
  * that tools + system are reused across turns (prefix-based prompt caching).
  * Silently ignored by the API when the prefix is below the model's minimum
- * cacheable length (Haiku 4.5 = 4096 tokens, Sonnet 5 = 2048).
+ * cacheable length, which varies by model.
  */
 export function cacheableSystem(text: string): SystemBlock[] {
   return [{ type: "text", text, cache_control: { type: "ephemeral" } }];
@@ -69,22 +140,7 @@ export async function callClaude(
   const INITIAL_DELAY_MS = 1000;
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "x-api-key": apiKey,
-        "anthropic-version": ANTHROPIC_VERSION,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        model: opts.model ?? MODEL,
-        max_tokens: opts.max_tokens ?? 1024,
-        system: opts.system,
-        messages: opts.messages,
-        ...(opts.tools && { tools: opts.tools }),
-        ...(opts.tool_choice && { tool_choice: opts.tool_choice }),
-      }),
-    });
+    const res = await fetch("https://api.anthropic.com/v1/messages", buildRequest(apiKey, opts, false));
 
     if (!res.ok) {
       const isRetryable = [429, 500, 502, 503, 504, 529].includes(res.status);
@@ -140,23 +196,7 @@ export async function callClaudeStream(
 
   let res: Response | null = null;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-    res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "x-api-key": apiKey,
-        "anthropic-version": ANTHROPIC_VERSION,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        model: opts.model ?? MODEL,
-        max_tokens: opts.max_tokens ?? 1024,
-        system: opts.system,
-        messages: opts.messages,
-        stream: true,
-        ...(opts.tools && { tools: opts.tools }),
-        ...(opts.tool_choice && { tool_choice: opts.tool_choice }),
-      }),
-    });
+    res = await fetch("https://api.anthropic.com/v1/messages", buildRequest(apiKey, opts, true));
 
     if (!res.ok) {
       const isRetryable = [429, 500, 502, 503, 504, 529].includes(res.status);

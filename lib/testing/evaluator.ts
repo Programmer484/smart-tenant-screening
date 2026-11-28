@@ -1,4 +1,5 @@
-import { callClaude, extractText, stripCodeFences } from "@/lib/anthropic";
+import { callClaude, extractText, MODEL, stripCodeFences } from "@/lib/anthropic";
+import type { ModelUsage } from "@/lib/pricing";
 import type { TestCase, AIQuestionOutput } from "./aiQuestionTestCases";
 import type { ChatTestCase } from "./chatTestCases";
 
@@ -10,9 +11,11 @@ export type EvaluationResult = {
   failedRequirements: string[];
   concerns: string[];
   suggestedFixes: string[];
+  /** Judge call usage, for cost tracking. */
+  usage?: ModelUsage;
 };
 
-const SYSTEM_PROMPT = `You are an expert AI evaluator for a rental application question generation system.
+export const QUESTION_EVALUATION_PROMPT = `You are an expert AI evaluator for a rental application question generation system.
 Your job is to strictly evaluate the output of the generation system against a set of explicit requirements.
 
 You will be given:
@@ -37,6 +40,10 @@ You will be given:
 - \`{{key1}} + {{key2}}\` — variable plus another variable (number fields only)
 
 A requirement that says "use the expression \`{{availability_date}} - 30\`" means the condition value string must be literally \`{{availability_date}} - 30\`. Treat any semantically equivalent expression (same variable, same operator, same offset) as passing even if the spacing differs slightly.
+
+**Math in conditions (number fields):** A condition's \`fieldId\` may be an arithmetic expression over number field ids, variables and constants, e.g. \`occupant_1_income + occupant_2_income\` or \`(child_age - 8) * (child_age - 15)\`. This is valid and evaluated at runtime; judge it by what it computes.
+
+**How branches run:** A question's branches are checked in order and only the FIRST matching branch fires. A later branch (e.g. a catch-all reject) never runs when an earlier one matched. A question's branches run only after that question is answered. reject ends the interview; followups asks the sub-questions, then continues with the next question; no match continues. Trace concrete applicants through the branches in order before deciding a rule is wrong.
 
 ## Evaluation instructions
 
@@ -69,7 +76,7 @@ Return your evaluation ONLY as a valid JSON object matching this schema. Do not 
 
 export async function evaluateOutput(
   apiKey: string,
-  testCase: TestCase,
+  testCase: Omit<TestCase, "mockOutput">,
   output: AIQuestionOutput
 ): Promise<EvaluationResult> {
   const variablesBlock = testCase.variables
@@ -94,9 +101,8 @@ ${JSON.stringify(output, null, 2)}
 `;
 
   const response = await callClaude(apiKey, {
-    system: SYSTEM_PROMPT,
+    system: QUESTION_EVALUATION_PROMPT,
     messages: [{ role: "user", content: userPrompt }],
-    max_tokens: 1024,
   });
 
   const raw = extractText(response);
@@ -112,6 +118,7 @@ ${JSON.stringify(output, null, 2)}
       failedRequirements: Array.isArray(parsed.failedRequirements) ? parsed.failedRequirements : [],
       concerns: Array.isArray(parsed.concerns) ? parsed.concerns : [],
       suggestedFixes: Array.isArray(parsed.suggestedFixes) ? parsed.suggestedFixes : [],
+      usage: { model: MODEL, ...response.usage },
     };
   } catch (error) {
     throw new Error(`Evaluator returned invalid JSON: ${cleaned}\n\nError: ${(error as Error).message}`);
@@ -208,7 +215,6 @@ ${testCase.requirements.map((r) => `- ${r}`).join("\n")}
   const response = await callClaude(apiKey, {
     system: CHAT_SYSTEM_PROMPT,
     messages: [{ role: "user", content: userPrompt }],
-    max_tokens: 1024,
   });
 
   const raw = extractText(response);

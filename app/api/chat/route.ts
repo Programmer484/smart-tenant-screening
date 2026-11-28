@@ -13,6 +13,7 @@ import {
   buildStableSystemPrompt,
   buildTurnContext,
   buildExtractTurnContext,
+  interpolateVars,
   type InvalidExtractionNote,
 } from "@/lib/chat-engine";
 import type { FieldValueKind } from "@/lib/landlord-field";
@@ -21,9 +22,11 @@ import {
   callClaudeStream,
   ClaudeApiError,
   cacheableSystem,
-  MODEL,
-  SONNET_MODEL,
+  extractText,
   HAIKU_MODEL,
+  TENANT_CHAT_MODEL,
+  TENANT_CHAT_EFFORT,
+  EXTRACT_EFFORT,
   type AnthropicMessage,
   type AnthropicResponse,
 } from "@/lib/anthropic";
@@ -174,11 +177,9 @@ export async function POST(req: Request) {
   }
   const rec = body as Record<string, unknown>;
 
-  const answers     = rec.answers && typeof rec.answers === "object" ? (rec.answers as Record<string, string>) : {};
   const messages    = Array.isArray(rec.messages)  ? (rec.messages as IncomingMessage[]) : [];
   const sessionId   = typeof rec.sessionId === "string" ? rec.sessionId : null;
   const propertyId  = typeof rec.propertyId === "string" ? rec.propertyId : null;
-  const wantStream  = rec.stream === true;
 
   if (!propertyId) {
     return NextResponse.json({ error: "Missing propertyId" }, { status: 400 });
@@ -222,12 +223,18 @@ export async function POST(req: Request) {
   // the authenticated owner exercising their own draft from the dashboard test lab;
   // published properties skip the auth round-trip entirely.
   const isPublished = prop.status === "published" && !!prop.published_state;
+  let isOwner = false;
   if (!isPublished) {
     const supa = await createClient();
     const { data: { user } } = await supa.auth.getUser();
     if (!user || user.id !== prop.user_id) {
       return NextResponse.json({ error: "Property not available" }, { status: 403 });
     }
+    isOwner = true;
+  } else if (rec.preview === true && !sessionId) {
+    const supa = await createClient();
+    const { data: { user } } = await supa.auth.getUser();
+    isOwner = !!user && user.id === prop.user_id;
   }
 
   // ── Session ownership (takeover protection), mirrors /api/session DELETE ──
@@ -255,9 +262,11 @@ export async function POST(req: Request) {
     }
   }
 
-  // If the property isn't published (or being previewed by the owner), we fall back
-  // to the draft config so landlords can test their properties from the dashboard.
-  const sourceData = prop.published_state ? { ...prop, ...prop.published_state } : prop;
+  // Applicants chat with the published snapshot. The owner previewing from the
+  // Test Lab (no session) gets the saved draft they are editing, so the chat and
+  // the Test Lab's tree agree after an edit.
+  const ownerPreview = isOwner && !sessionId;
+  const sourceData = prop.published_state && !ownerPreview ? { ...prop, ...prop.published_state } : prop;
 
   const title       = sourceData.title;
   const description = sourceData.description;
@@ -266,6 +275,34 @@ export async function POST(req: Request) {
   const links: PropertyLinks = { ...DEFAULT_LINKS, ...(sourceData.links as Partial<PropertyLinks>) };
   const ai          = resolveAiInstructions(sourceData.ai_instructions);
   const variables   = (sourceData.variables as PropertyVariable[]) ?? [];
+
+  return respondToTenant(key, { title, description, fields, questions, links, ai, variables }, rec, { sessionId, propertyId, bindSessionCookie });
+}
+
+export type TenantChatConfig = {
+  title: string;
+  description: string;
+  fields: LandlordField[];
+  questions: Question[];
+  links: PropertyLinks;
+  ai: ReturnType<typeof resolveAiInstructions>;
+  variables: PropertyVariable[];
+};
+
+/**
+ * One tenant chat turn against a resolved property config. POST checks access and
+ * resolves the config (published snapshot, or the owner's draft in preview);
+ * exported so evals can run a fixed flow without the database.
+ */
+export async function respondToTenant(
+  key: string,
+  { title, description, fields, questions, links, ai, variables }: TenantChatConfig,
+  rec: Record<string, unknown>,
+  { sessionId, propertyId, bindSessionCookie }: { sessionId: string | null; propertyId: string | null; bindSessionCookie: boolean },
+): Promise<Response> {
+  const answers    = rec.answers && typeof rec.answers === "object" ? (rec.answers as Record<string, string>) : {};
+  const messages   = Array.isArray(rec.messages) ? (rec.messages as IncomingMessage[]) : [];
+  const wantStream = rec.stream === true;
 
   // ── Load server-authoritative session state ──
 
@@ -287,6 +324,15 @@ export async function POST(req: Request) {
       isQualified            = ses.status === "qualified";
       completedQIds          = new Set<string>(Array.isArray(ses.answered_question_ids) ? ses.answered_question_ids : []);
     }
+  } else if (rec.state && typeof rec.state === "object") {
+    // In-memory chats (Test Lab, evals) have no session row, so they carry the
+    // counters themselves; without this the off-topic limit, qualified follow-ups
+    // and recapture never advance past one message. Nothing is persisted.
+    const st = rec.state as Record<string, unknown>;
+    offTopicCount          = Math.max(0, Number(st.offTopicCount) || 0);
+    qualifiedFollowUpCount = Math.max(0, Number(st.qualifiedFollowUpCount) || 0);
+    isQualified            = st.isQualified === true;
+    completedQIds          = new Set<string>(Array.isArray(st.completedQIds) ? st.completedQIds.filter((x): x is string => typeof x === "string") : []);
   }
 
   if (messages.length === 0) {
@@ -316,7 +362,8 @@ export async function POST(req: Request) {
         system: cacheableSystem(extractStableSystem),
         messages: withTurnContext(messages, buildExtractTurnContext(fields, answers)),
         tools: [EXTRACT_TOOL],
-        tool_choice: { type: "tool", name: "extract_fields" },
+        requiredTool: "extract_fields",
+        effort: EXTRACT_EFFORT,
       });
     } catch (err) {
       if (err instanceof ClaudeApiError) {
@@ -363,7 +410,9 @@ export async function POST(req: Request) {
       continue;
     }
     ex.value = normalized;
-    if (field.value_kind === "date") {
+    // A bare YYYY-MM-DD is already canonical. Date.parse reads it as UTC midnight,
+    // so the local getters below would shift it a day back west of UTC.
+    if (field.value_kind === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(ex.value)) {
       const parsed = Date.parse(ex.value);
       if (!isNaN(parsed)) {
         const date = new Date(parsed);
@@ -396,7 +445,10 @@ export async function POST(req: Request) {
 
   // If the current question is a recapture question and all its fields are now filled,
   // mark it as completed so walkTree advances past it on the next call.
+  // Not on a skipExtraction (greeting) turn: the applicant hasn't replied, so this turn
+  // is the one ASKING it — its fields may already be filled from the earlier question.
   if (
+    !skipExtraction &&
     questionBeforeExtraction?.recapture &&
     !completedQIds.has(questionBeforeExtraction.id) &&
     questionBeforeExtraction.fieldIds.every((fid) => mergedAnswers[fid] !== undefined)
@@ -429,8 +481,9 @@ export async function POST(req: Request) {
     responseContext = `\n\nIMPORTANT — OFF-TOPIC REJECTION:\nThe applicant has sent ${offTopicCount} consecutive off-topic messages (limit: ${ai.offTopicLimit}). Close the conversation and state the reason.`;
   } else if (branchOutcome === "reject") {
     sessionStatus = "rejected";
-    const msg = triggerBranch?.customMessage || ai.rejectionPrompt;
-    responseContext = `\n\nIMPORTANT — REJECTION (BRANCH RULE):\n${msg}`;
+    // The custom message is the reason, not an instruction; keep the landlord's prompt alongside it.
+    const reason = triggerBranch?.customMessage ? `\nReason: ${interpolateVars(triggerBranch.customMessage, variables)}` : "";
+    responseContext = `\n\nIMPORTANT — REJECTION (BRANCH RULE):\n${ai.rejectionPrompt}${reason}`;
   } else if (isQualified || interviewDone) {
     const limit = ai.qualifiedFollowUps;
 
@@ -471,7 +524,7 @@ export async function POST(req: Request) {
 
   const respondStableSystem = buildStableSystemPrompt(title, description, fields, questions, ai, variables, links, "respond");
   const respondTurnContext = buildTurnContext(fields, questions, mergedAnswers, variables, {
-    overrideBranchOutcome: branchOutcome,
+    overrideBranchOutcome: sessionStatus === "rejected" ? "reject" : branchOutcome,
     responseContext,
     invalidExtractions,
   });
@@ -480,13 +533,14 @@ export async function POST(req: Request) {
   // opted into "high". Passing it explicitly makes the runtime model agree with
   // what recordAnthropicUsage attributes below (previously the call omitted the
   // model and silently ran the default Opus regardless of the setting).
-  const respondModel = ai.tenantChatModel === "high" ? MODEL : SONNET_MODEL;
+  const respondModel = TENANT_CHAT_MODEL;
   const respondCallOpts = {
     model: respondModel,
     system: cacheableSystem(respondStableSystem),
     messages: withTurnContext(messages, respondTurnContext),
     tools: [RESPOND_TOOL],
-    tool_choice: { type: "tool", name: "screen_response" },
+    requiredTool: "screen_response",
+    effort: TENANT_CHAT_EFFORT,
   };
 
   // Shared post-respond processing: usage recording, end_conversation handling,
@@ -507,7 +561,8 @@ export async function POST(req: Request) {
     const respondBlock = respondData.content?.find((b) => b.type === "tool_use");
     const respondInput = (respondBlock && respondBlock.type === "tool_use" ? respondBlock.input : undefined) as { reply?: string; end_conversation?: boolean } | undefined;
 
-    const reply           = respondInput?.reply ?? "I'm sorry, something went wrong. Could you try again?";
+    // Without a forced tool_choice the model can occasionally answer in plain text.
+    const reply           = respondInput?.reply ?? (extractText(respondData) || "I'm sorry, something went wrong. Could you try again?");
     const endConversation = respondInput?.end_conversation === true;
 
     if (endConversation && sessionStatus === "in_progress") {
@@ -570,13 +625,20 @@ export async function POST(req: Request) {
         offTopicCount,
         branchOutcome,
       },
+      /** Counters for in-memory chats to send back as `state` next turn. */
+      state: {
+        offTopicCount,
+        qualifiedFollowUpCount,
+        isQualified: sessionStatus === "qualified" || sessionStatus === "completed",
+        completedQIds: [...completedQIds],
+      },
     };
   }
 
   // Bind a newly-created session to this client via the per-property cookie,
   // matching the client-side cookie the rest of the app sets (7d, Path=/, Lax).
   const cookieValue =
-    bindSessionCookie && sessionId
+    bindSessionCookie && sessionId && propertyId
       ? `${cookieName(propertyId)}=${sessionId}; Max-Age=${7 * 24 * 60 * 60}; Path=/; SameSite=Lax`
       : null;
 
@@ -633,7 +695,7 @@ export async function POST(req: Request) {
   const payload = await finalizeRespond(respondData);
 
   const res = NextResponse.json(payload);
-  if (bindSessionCookie && sessionId) {
+  if (bindSessionCookie && sessionId && propertyId) {
     res.cookies.set(cookieName(propertyId), sessionId, {
       maxAge: 7 * 24 * 60 * 60,
       path: "/",

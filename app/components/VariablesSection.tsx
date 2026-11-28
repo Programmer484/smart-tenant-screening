@@ -96,10 +96,10 @@ function VariableRow({
         )}
         <p className="text-[10px] text-foreground/35">
           Appears as{" "}
-          <span className="font-mono text-[11px] font-semibold text-indigo-700">
-            {row.id ? `{{${row.id}}}` : "—"}
+          <span className="rounded-sm bg-violet-50 text-[11px] font-medium text-violet-700">
+            {row.label ? `{${row.label}}` : "—"}
           </span>{" "}
-          in question text
+          in question text and rules
         </p>
       </div>
       <InlineDeleteButton onClick={onDelete} ariaLabel="Delete variable" />
@@ -149,7 +149,7 @@ export default function VariablesSection({
       ) : (
         <p className="text-sm text-foreground/35">
           No variables yet. Add one to reference it in question text like{" "}
-          <span className="font-mono text-violet-600">{"{{move_in_date}}"}</span>.
+          <span className="rounded-sm bg-violet-50 text-violet-700">{"{Move-in date}"}</span>.
         </p>
       )}
       <button

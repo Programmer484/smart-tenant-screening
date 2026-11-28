@@ -1,10 +1,11 @@
-import type { LandlordField } from "@/lib/landlord-field";
+import type { FieldUpdate, LandlordField } from "@/lib/landlord-field";
+import type { ExistingQuestion } from "@/lib/proposal-ops";
 import type { Question } from "@/lib/question";
 import type { PropertyVariable } from "@/lib/property";
 
 export type AIQuestionOutput = {
   newFields?: LandlordField[];
-  fieldUpdates?: { id: string; addOptions: string[] }[];
+  fieldUpdates?: FieldUpdate[];
   questions?: Question[];
   deletedQuestionIds?: string[];
 
@@ -23,8 +24,8 @@ export type TestCase = {
   variables?: Record<string, string>;
   /** Full PropertyVariable objects passed to the generator so the AI can use {{key}} expressions in conditions */
   propertyVariables?: PropertyVariable[];
-  existingFields?: Pick<LandlordField, "id" | "label" | "value_kind">[];
-  existingQuestions?: { id: string; text: string; fieldIds: string[] }[];
+  existingFields?: LandlordField[];
+  existingQuestions?: ExistingQuestion[];
   requirements: string[];
   mockOutput: AIQuestionOutput;
 };
@@ -95,6 +96,8 @@ export const testCases: TestCase[] = [
     name: "Conditional Question - Income Proof",
     description: "Generates a conditional requirement based on an existing question",
     prompt: "If their income is less than 3000, ask for a co-signer.",
+    existingFields: [{ id: "monthly_income", label: "Monthly income", value_kind: "number" }],
+    existingQuestions: [{ id: "q_income", text: "What is your monthly income?", fieldIds: ["monthly_income"] }],
     requirements: [
       "Must use a condition where income is less than 3000",
       "Must add a field for co-signer details",

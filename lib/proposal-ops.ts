@@ -1,6 +1,7 @@
 import {
   type LandlordField,
   type FieldValueKind,
+  type FieldUpdate,
   FIELD_VALUE_KINDS,
   validateLandlordFieldId,
   validateLandlordFieldLabel,
@@ -15,7 +16,7 @@ import {
 } from "./question";
 import type { PropertyVariable, PropertyLinks, AiInstructions } from "./property";
 import { validateBranchCondition } from "./condition-utils";
-import { isConditionValid } from "./rule-engine";
+import { canonicalExpr, isConditionValid } from "./rule-engine";
 import { generateId } from "./id-utils";
 
 /**
@@ -43,7 +44,6 @@ export type ProposalState = {
   variables: PropertyVariable[];
   links: PropertyLinks;
   aiInstructions: Partial<AiInstructions>;
-  notesToUser: string[];
 };
 
 export type ExistingQuestion = {
@@ -102,7 +102,6 @@ export function stateFromInput(input: StateInput): ProposalState {
     variables: input.variables.map((v) => ({ ...v })),
     links: { videoUrl: input.links?.videoUrl ?? "", bookingUrl: input.links?.bookingUrl ?? "" },
     aiInstructions: { ...(input.aiInstructions ?? {}) },
-    notesToUser: [],
   };
 }
 
@@ -113,6 +112,7 @@ export function stateFromInput(input: StateInput): ProposalState {
 export type ProposalOp =
   | { op: "add_field"; id: string; label: string; value_kind: FieldValueKind; options?: string[] }
   | { op: "update_enum_field"; id: string; addOptions: string[] }
+  | { op: "rename_field"; id: string; label: string }
   | { op: "delete_field"; id: string }
   | {
       op: "add_question";
@@ -146,8 +146,7 @@ export type ProposalOp =
   | { op: "set_variable"; id: string; label: string; value: string; value_kind: FieldValueKind }
   | { op: "delete_variable"; id: string }
   | { op: "set_links"; videoUrl?: string; bookingUrl?: string }
-  | { op: "set_ai_instructions"; instructions: Partial<AiInstructions> }
-  | { op: "note_to_user"; text: string };
+  | { op: "set_ai_instructions"; instructions: Partial<AiInstructions> };
 
 export type OpError = { opIndex: number; code: string; message: string };
 
@@ -277,6 +276,19 @@ export function applyOps(state: ProposalState, ops: ProposalOp[], options: Apply
         return;
       }
 
+      case "rename_field": {
+        const field = next.fields.find((f) => f.id === op.id);
+        if (!field) return err(i, "unknown_field", `rename_field: field "${op.id}" does not exist`);
+        const label = (op.label ?? "").trim();
+        const labelErr = validateLandlordFieldLabel(label);
+        if (labelErr) return err(i, "invalid_field_label", `rename_field "${op.id}": ${labelErr}`);
+        if (next.fields.some((f) => f.id !== op.id && f.label.trim().toLowerCase() === label.toLowerCase())) {
+          return err(i, "duplicate_field_label", `rename_field "${op.id}": another field is already labeled "${label}"`);
+        }
+        field.label = label;
+        return;
+      }
+
       case "delete_field": {
         const idx = next.fields.findIndex((f) => f.id === op.id);
         if (idx < 0) return err(i, "unknown_field", `delete_field: field "${op.id}" does not exist`);
@@ -355,7 +367,7 @@ export function applyOps(state: ProposalState, ops: ProposalOp[], options: Apply
         const condition: BranchCondition = {
           fieldId: op.condition.fieldId,
           operator: op.condition.operator,
-          value: String(op.condition.value ?? "").trim(),
+          value: canonicalExpr(String(op.condition.value ?? "").trim()),
         };
         const condErr = conditionError(condition, next);
         if (condErr) return err(i, "invalid_condition", `add_branch "${op.branchId}" on "${op.questionId}": ${condErr}`);
@@ -380,7 +392,7 @@ export function applyOps(state: ProposalState, ops: ProposalOp[], options: Apply
           const condition: BranchCondition = {
             fieldId: op.condition.fieldId,
             operator: op.condition.operator,
-            value: String(op.condition.value ?? "").trim(),
+            value: canonicalExpr(String(op.condition.value ?? "").trim()),
           };
           const condErr = conditionError(condition, next);
           if (condErr) return err(i, "invalid_condition", `update_branch "${op.branchId}" on "${op.questionId}": ${condErr}`);
@@ -445,11 +457,6 @@ export function applyOps(state: ProposalState, ops: ProposalOp[], options: Apply
         return;
       }
 
-      case "note_to_user": {
-        if (op.text && op.text.trim()) next.notesToUser.push(op.text.trim());
-        return;
-      }
-
       default: {
         const _exhaustive: never = op;
         void _exhaustive;
@@ -478,6 +485,9 @@ export function applyOps(state: ProposalState, ops: ProposalOp[], options: Apply
       for (const b of q.branches) {
         const condErr = conditionError(b.condition, next);
         if (condErr) pushFinal("invalid_condition", `question "${q.id}" branch "${b.id}": ${condErr}`);
+        for (const m of (b.customMessage ?? "").matchAll(VAR_TOKEN_RE)) {
+          if (!varExists(next, m[1])) pushFinal("dangling_var_ref", `question "${q.id}" branch "${b.id}" customMessage references unknown variable "{{${m[1]}}}"`);
+        }
         sweep(b.subQuestions);
       }
     }
@@ -490,14 +500,21 @@ export function applyOps(state: ProposalState, ops: ProposalOp[], options: Apply
   return { state: next, errors };
 }
 
+/** "questionId/branchId" of every followups branch with no sub-questions (a branch that does nothing). */
+export function emptyFollowupBranches(questions: Question[]): string[] {
+  return questions.flatMap((q) => q.branches.flatMap((b) => [
+    ...(b.outcome === "followups" && b.subQuestions.length === 0 ? [`${q.id}/${b.id}`] : []),
+    ...emptyFollowupBranches(b.subQuestions),
+  ]));
+}
+
 // ---------------------------------------------------------------------------
 // Differ — (before, after) => GeneratePropertyResult shape
 // ---------------------------------------------------------------------------
 
 export type DiffResult = {
-  notesToUser: string[];
   newFields: LandlordField[];
-  fieldUpdates: { id: string; addOptions: string[] }[];
+  fieldUpdates: FieldUpdate[];
   deletedFieldIds: string[];
   questions: Question[];
   deletedQuestionIds: string[];
@@ -517,18 +534,20 @@ export function diffToResult(before: ProposalState, after: ProposalState): DiffR
   const afterFieldById = new Map(after.fields.map((f) => [f.id, f]));
 
   const newFields: LandlordField[] = [];
-  const fieldUpdates: { id: string; addOptions: string[] }[] = [];
+  const fieldUpdates: FieldUpdate[] = [];
   for (const f of after.fields) {
     const prev = beforeFieldById.get(f.id);
     if (!prev) {
       newFields.push(f);
       continue;
     }
+    const u: FieldUpdate = { id: f.id, addOptions: [] };
     if (f.value_kind === "enum" && prev.value_kind === "enum") {
       const prevOpts = new Set((prev.options ?? []).map((o) => o.toLowerCase()));
-      const added = (f.options ?? []).filter((o) => !prevOpts.has(o.toLowerCase()));
-      if (added.length) fieldUpdates.push({ id: f.id, addOptions: added });
+      u.addOptions = (f.options ?? []).filter((o) => !prevOpts.has(o.toLowerCase()));
     }
+    if (f.label !== prev.label) u.label = f.label;
+    if (u.addOptions.length || u.label) fieldUpdates.push(u);
   }
   const deletedFieldIds = before.fields.filter((f) => !afterFieldById.has(f.id)).map((f) => f.id);
 
@@ -540,7 +559,10 @@ export function diffToResult(before: ProposalState, after: ProposalState): DiffR
   const questions: Question[] = [];
   for (const q of after.questions) {
     const prev = beforeQById.get(q.id);
-    if (!prev || !eq(prev, q)) questions.push(q);
+    // sort_order is excluded: inserting a question renumbers everything after it,
+    // which is not a change to those questions. New questions carry their own
+    // sort_order so applyProposalToProperty can place them.
+    if (!prev || !eq({ ...prev, sort_order: 0 }, { ...q, sort_order: 0 })) questions.push(q);
   }
   const deletedQuestionIds = before.questions.filter((q) => !afterIds.has(q.id)).map((q) => q.id);
 
@@ -564,7 +586,6 @@ export function diffToResult(before: ProposalState, after: ProposalState): DiffR
   }
 
   return {
-    notesToUser: after.notesToUser,
     newFields,
     fieldUpdates,
     deletedFieldIds,
@@ -591,7 +612,7 @@ const conditionSchema = {
   properties: {
     fieldId: { type: "string", description: "Field id, or a math expression like 'a + b' for number fields." },
     operator: { type: "string", enum: ["==", "!=", ">", ">=", "<", "<="] },
-    value: { type: "string", description: "Literal value, or a {{variable}} expression." },
+    value: { type: "string", description: "Literal value (dates as YYYY-MM-DD), or a variable expression with any arithmetic outside the braces, e.g. {{availability_date}} - 30 or {{rent}} * 3." },
   },
   required: ["fieldId", "operator", "value"],
 };
@@ -627,6 +648,7 @@ export function operationsInputSchema(): Record<string, unknown> {
       id: { type: "string" },
       addOptions: { type: "array", items: { type: "string" } },
     }),
+    variant("rename_field", { id: { type: "string" }, label: { type: "string" } }),
     variant("delete_field", { id: { type: "string" } }),
     variant("add_question", {
       id: { type: "string" },
@@ -679,17 +701,13 @@ export function operationsInputSchema(): Record<string, unknown> {
           greetingWithoutName: nullable({ type: "string" }),
           offTopicLimit: nullable({ type: "number" }),
           qualifiedFollowUps: nullable({ type: "number" }),
-          auditModel: nullable({ type: "string", enum: ["normal", "high"] }),
-          generationModel: nullable({ type: "string", enum: ["normal", "high"] }),
-          tenantChatModel: nullable({ type: "string", enum: ["normal", "high"] }),
         },
         required: [
           "style", "rejectionPrompt", "greetingWithName", "greetingWithoutName",
-          "offTopicLimit", "qualifiedFollowUps", "auditModel", "generationModel", "tenantChatModel",
+          "offTopicLimit", "qualifiedFollowUps",
         ],
       },
     }),
-    variant("note_to_user", { text: { type: "string" } }),
   ];
 
   return {
@@ -731,6 +749,7 @@ Call the \`${OPERATIONS_TOOL_NAME}\` tool with an ordered "operations" array. Do
 Available operations (op = one of):
 - add_field { id, label, value_kind (text|number|date|boolean|enum), options? (enum only, ≥2) }
 - update_enum_field { id, addOptions[] } — add options to an EXISTING enum field (never re-add a field to change options).
+- rename_field { id, label } — change an existing field's display label only; the id stays fixed. Only when the landlord asks to rename/shorten/clean up labels.
 - delete_field { id } — only when no remaining question/branch references it.
 - add_question { id, text, fieldIds[] (≤ max), recapture?, afterQuestionId? | sortOrder?, parent? { questionId, branchId } } — parent adds a sub-question under a followups branch.
 - update_question { id, text?, fieldIds?, recapture? } — change an existing question in place.
@@ -741,11 +760,16 @@ Available operations (op = one of):
 - set_variable { id, label, value, value_kind } — creates or replaces a variable.
 - delete_variable { id }
 - set_links { videoUrl?, bookingUrl? }
-- set_ai_instructions { instructions: { style, rejectionPrompt, greetingWithName, greetingWithoutName, offTopicLimit, qualifiedFollowUps, auditModel, generationModel, tenantChatModel } } — set keys you are NOT changing to null
-- note_to_user { text } — exactly ONE short, friendly sentence summarizing the change (no implementation detail or variable math).
+- set_ai_instructions { instructions: { style, rejectionPrompt, greetingWithName, greetingWithoutName, offTopicLimit, qualifiedFollowUps } } — set keys you are NOT changing to null
 
 RULES
 - Prefer updating an existing question/field over creating a duplicate.
 - Condition operators: number/date: ==,!=,>,>=,<,<=  boolean: ==,!=  text/enum: ==,!=. Enum values must be one of that field's options.
 - Every fieldId you reference must already exist OR be added by an earlier add_field op in the same list.
+
+HOW BRANCHES RUN (the screening flow follows these exactly)
+- A question's branches are checked in order and ONLY THE FIRST matching branch fires. New branches are appended, and branches cannot be reordered, so keep conditions on one question mutually exclusive (e.g. "== 2" and "== 3", never ">= 2" alongside "== 3").
+- reject ends the interview. followups asks the branch's sub-questions, then the interview continues with the next question. No matching branch = continue.
+- A sub-question's branches may test any field answered earlier on the path.
+- Before emitting, walk each kind of applicant the request describes (each count, each boundary value, each relevant answer) through your branches and confirm every one is accepted or rejected exactly as asked.
 `.trim();

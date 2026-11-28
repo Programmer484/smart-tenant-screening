@@ -20,6 +20,8 @@ export default function LoginPage() {
     setError(null);
 
     const supabase = createClient();
+    const destination = new URLSearchParams(window.location.search).get("next") === "/question-evaluator"
+      ? "/question-evaluator" : "/";
 
     if (mode === "signup") {
       const { data, error } = await supabase.auth.signUp({
@@ -30,7 +32,7 @@ export default function LoginPage() {
 
       // If Supabase returned a session, we're good (email confirm disabled)
       if (data.session) {
-        router.push("/");
+        router.push(destination);
         router.refresh();
         return;
       }
@@ -43,7 +45,7 @@ export default function LoginPage() {
         password,
       });
       if (error) { setError(error.message); setLoading(false); return; }
-      router.push("/");
+      router.push(destination);
       router.refresh();
     }
   }

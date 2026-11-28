@@ -38,7 +38,6 @@ export async function POST(req: Request) {
     const response = await callClaude(key, {
       system: SYSTEM_PROMPT,
       messages,
-      max_tokens: 512,
     });
     return NextResponse.json({ reply: extractText(response) });
   } catch (err) {

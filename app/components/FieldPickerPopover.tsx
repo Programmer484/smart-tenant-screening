@@ -163,13 +163,7 @@ export function FieldPickerPopover({
                     type="button"
                     onClick={() => toggle(f.id)}
                     title={isUsedElsewhere ? lockMsg : f.id}
-                    className={`group flex items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
-                      isSelected
-                        ? "bg-teal-50"
-                        : isUsedElsewhere
-                          ? "hover:bg-black/5"
-                          : "hover:bg-black/5"
-                    }`}
+                    className={`group flex items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${isSelected ? "bg-teal-50" : "hover:bg-black/5"}`}
                   >
                     <span
                       className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
@@ -195,13 +189,6 @@ export function FieldPickerPopover({
                     >
                       {f.value_kind}
                     </span>
-                    {isUsedElsewhere && (
-                      <span className="shrink-0 text-foreground/35" aria-label="Used elsewhere">
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
-                        </svg>
-                      </span>
-                    )}
                   </button>
                 </div>
               );

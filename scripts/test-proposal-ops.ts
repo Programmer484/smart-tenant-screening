@@ -9,6 +9,8 @@ import {
   type ProposalOp,
   type StateInput,
 } from "../lib/proposal-ops";
+import { applyProposalToProperty, resultToProposalInput } from "../lib/apply-proposal";
+import { walkWithAnswers } from "../lib/testing/treeWalker";
 
 let passed = 0;
 let failed = 0;
@@ -41,14 +43,12 @@ const baseInput: StateInput = {
   const ops: ProposalOp[] = [
     { op: "add_field", id: "monthly_income", label: "Monthly Income", value_kind: "number" },
     { op: "add_question", id: "q_income", text: "What is your monthly income?", fieldIds: ["monthly_income"] },
-    { op: "note_to_user", text: "Added an income question." },
   ];
   const { state: after, errors } = applyOps(state, ops);
   check("add_field + add_question apply cleanly", errors.length === 0, errors);
   const result = diffToResult(state, after);
   check("newFields contains monthly_income", result.newFields.some((f) => f.id === "monthly_income"));
   check("questions contains q_income upsert", result.questions.some((q) => q.id === "q_income"));
-  check("notesToUser captured", result.notesToUser[0] === "Added an income question.");
 }
 
 // --- unknown fieldId error ---
@@ -118,6 +118,26 @@ const baseInput: StateInput = {
   check("no newField for the enum update", !result.newFields.some((f) => f.id === "pet_type"));
 }
 
+// --- rename_field changes the label only, round-trips through diff + apply ---
+{
+  const state = stateFromInput(baseInput);
+  const { state: after, errors } = applyOps(state, [{ op: "rename_field", id: "has_pets", label: " Pets " }]);
+  check("rename_field applies", errors.length === 0, errors);
+  const result = diffToResult(state, after);
+  check("rename is a fieldUpdate with label, id unchanged", result.fieldUpdates.length === 1 && result.fieldUpdates[0].id === "has_pets" && result.fieldUpdates[0].label === "Pets", result.fieldUpdates);
+  const merged = applyProposalToProperty(
+    { fields: state.fields, questions: state.questions, variables: state.variables, links: state.links, aiInstructions: {} as never },
+    resultToProposalInput(result),
+  );
+  check("applied property has the new label on the same id", merged.fields.find((f) => f.id === "has_pets")?.label === "Pets", merged.fields);
+  check("question still links the field", merged.questions[0].fieldIds.includes("has_pets"));
+
+  const dup = applyOps(state, [{ op: "rename_field", id: "has_pets", label: "pet type" }]);
+  check("rename to an existing label is rejected", dup.errors.some((e) => e.code === "duplicate_field_label"), dup.errors);
+  const missing = applyOps(state, [{ op: "rename_field", id: "nope", label: "X" }]);
+  check("rename of unknown field is rejected", missing.errors.some((e) => e.code === "unknown_field"), missing.errors);
+}
+
 // --- delete_field that is still referenced -> final-sweep error ---
 {
   const state = stateFromInput(baseInput);
@@ -140,12 +160,44 @@ const baseInput: StateInput = {
   check("deletedQuestionIds includes q_pets", result.deletedQuestionIds.includes("q_pets"));
 }
 
-// --- no-op diff: untouched state yields empty result ---
+// --- inserting before an existing question doesn't mark it modified, and keeps its position on apply ---
 {
   const state = stateFromInput(baseInput);
-  const { state: after, errors } = applyOps(state, [{ op: "note_to_user", text: "hi" }]);
+  const { state: after, errors } = applyOps(state, [
+    { op: "add_question", id: "q_name", text: "What's your name?", fieldIds: ["name"], sortOrder: 0 },
+  ]);
   const result = diffToResult(state, after);
-  check("note-only change leaves questions/fields empty", errors.length === 0 && result.newFields.length === 0 && result.questions.length === 0 && result.deletedFieldIds.length === 0, result);
+  check("insert-before applies cleanly", errors.length === 0, errors);
+  check("shifted existing question is not in the diff", result.questions.map((q) => q.id).join() === "q_name", result.questions);
+  const merged = applyProposalToProperty(
+    { fields: state.fields, questions: state.questions, variables: state.variables, links: state.links, aiInstructions: {} as never },
+    resultToProposalInput(result),
+  );
+  check("new question lands at its proposed position", merged.questions.map((q) => q.id).join() === "q_name,q_pets", merged.questions.map((q) => q.id));
+}
+
+// --- date window written with arithmetic inside the braces resolves (regression) ---
+{
+  const state = stateFromInput({
+    ...baseInput,
+    existingFields: [...baseInput.existingFields, { id: "move_in", label: "Move-in date", value_kind: "date" }],
+    variables: [{ id: "availability_date", label: "Availability date", value: "2027-04-01", value_kind: "date" }],
+  });
+  const { state: after, errors } = applyOps(state, [
+    { op: "add_question", id: "q_move", text: "When do you want to move in?", fieldIds: ["move_in"] },
+    { op: "add_branch", questionId: "q_move", branchId: "b_early", condition: { fieldId: "move_in", operator: "<", value: "{{availability_date - 30}}" }, outcome: "reject" },
+  ]);
+  check("in-brace date expression accepted", errors.length === 0, errors);
+  const branch = after.questions.find((q) => q.id === "q_move")!.branches[0];
+  check("stored in canonical form", branch.condition.value === "{{availability_date}} - 30", branch.condition.value);
+  const walk = (d: string) => walkWithAnswers(after.questions, after.fields, after.variables, { has_pets: "false", move_in: d }).terminal.kind;
+  check("30 days early is inside the window", walk("2027-03-02") === "qualified", walk("2027-03-02"));
+  check("31 days early is outside the window", walk("2027-03-01") === "rejected", walk("2027-03-01"));
+  const { errors: junk } = applyOps(state, [
+    { op: "add_question", id: "q_move", text: "When?", fieldIds: ["move_in"] },
+    { op: "add_branch", questionId: "q_move", branchId: "b_x", condition: { fieldId: "move_in", operator: "<", value: "next spring" }, outcome: "reject" },
+  ]);
+  check("non-date literal rejected for date fields", junk.length > 0, junk);
 }
 
 // --- variable set + delete ---

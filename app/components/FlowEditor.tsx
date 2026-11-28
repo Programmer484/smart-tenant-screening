@@ -2,7 +2,6 @@
 
 import { useMemo, useRef, useState, useEffect, Fragment } from "react";
 import { FieldPickerPopover } from "@/app/components/FieldPickerPopover";
-import { VariablePickerPopover } from "@/app/components/VariablePickerPopover";
 import type { Question, Branch, BranchOutcome } from "@/lib/question";
 import { computeLabel } from "@/lib/question";
 import type { LandlordField } from "@/lib/landlord-field";
@@ -11,7 +10,7 @@ import type { PropertyVariable } from "@/lib/property";
 import { generateId } from "@/lib/id-utils";
 import { describeCondition, resolveVarTokens } from "@/lib/condition-utils";
 import { extractTokens } from "@/lib/rule-engine";
-import TextareaAutosize from "react-textarea-autosize";
+import { TokenInput } from "@/app/components/TokenInput";
 
 // ─── Navigation types ────────────────────────────────────────────────────────
 
@@ -144,85 +143,22 @@ function buildTree(
 
 type OutcomeCfg = {
   label: string;
-  icon: string;
-  iconCls: string;
-  activeCls: string;
+  textCls: string;   // collapsed-row outcome label
+  activeCls: string; // outcome select
 };
 
 const OUTCOME_CFG: Record<BranchOutcome, OutcomeCfg> = {
-  continue:  { label: "Continue",       icon: "↓", iconCls: "bg-black/5 text-foreground/70",      activeCls: "bg-[#f7f9f8] border-foreground/20 text-foreground/70" },
-  followups: { label: "Add follow-ups", icon: "+", iconCls: "bg-teal-50 text-teal-700",            activeCls: "bg-teal-50 border-teal-300 text-teal-800" },
-  reject:    { label: "Reject",         icon: "×", iconCls: "bg-red-50 text-red-600",              activeCls: "bg-red-50 border-red-300 text-red-700" },
+  continue:  { label: "Continue",       textCls: "text-foreground/80", activeCls: "bg-white border-foreground/12 text-foreground" },
+  followups: { label: "Add follow-ups", textCls: "text-teal-700",      activeCls: "bg-teal-50 border-teal-300 text-teal-800" },
+  reject:    { label: "Reject",         textCls: "text-red-600",       activeCls: "bg-red-50 border-red-300 text-red-700" },
 };
 
-// ─── Expression overlay & Input ────────────────────────────────────────────────
-// Renders text with {{key}} tokens in violet and field_id tokens in teal.
-
-function ExpressionOverlay({ text, variables, fields }: { text: string; variables: PropertyVariable[]; fields?: LandlordField[] }) {
-  const parts: { kind: "text" | "var" | "field"; content: string; label?: string }[] = [];
-  let last = 0;
-  const re = /(\{\{([a-zA-Z_][a-zA-Z0-9_]*)(?:\s*([+\-*])\s*(\d+(?:\.\d+)?))?\}\})|(\b[a-zA-Z_][a-zA-Z0-9_]*\b)/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    const match = m;
-    if (match.index > last) parts.push({ kind: "text", content: text.slice(last, match.index) });
-    if (match[1]) {
-      const v = variables.find((x) => x.id === match[2]);
-      const base = v ? v.label : match[2];
-      const label = match[3] ? `${base} ${match[3]} ${match[4]}` : base;
-      parts.push({ kind: "var", content: match[1], label });
-    } else if (match[5] && fields) {
-      const f = fields.find((x) => x.id === match[5]);
-      if (f) {
-        parts.push({ kind: "field", content: match[5], label: f.label || match[5] });
-      } else {
-        parts.push({ kind: "text", content: match[5] });
-      }
-    } else {
-      parts.push({ kind: "text", content: match[0] });
-    }
-    last = match.index + match[0].length;
-  }
-  if (last < text.length) parts.push({ kind: "text", content: text.slice(last) });
-
-  return (
-    <>
-      {parts.map((p, i) => {
-        if (p.kind === "var") return <span key={i} className="inline whitespace-nowrap align-baseline rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-sm font-medium text-violet-700" title={p.content}>{p.label}</span>;
-        if (p.kind === "field") return <span key={i} className="inline whitespace-nowrap align-baseline rounded border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-sm font-medium text-teal-800" title={p.content}>{p.label}</span>;
-        return <span key={i} className="text-foreground">{p.content}</span>;
-      })}
-    </>
-  );
-}
-
-function ExpressionInput({ value, onChange, variables, fields, placeholder = "expression" }: { value: string; onChange: (v: string) => void; variables: PropertyVariable[]; fields: LandlordField[]; placeholder?: string; }) {
-  const [focused, setFocused] = useState(false);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
-  const tokens = extractTokens(value);
-  const hasTokens = tokens.variables.length > 0 || tokens.fields.length > 0;
-  const showOverlay = hasTokens && !focused;
-
-  return (
-    <div className="relative flex-1 min-w-[140px]">
-      <TextareaAutosize
-        ref={inputRef}
-        minRows={1}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        placeholder={placeholder}
-        className={`w-full resize-none rounded-md border border-foreground/12 bg-white px-2.5 py-1.5 text-sm placeholder:text-foreground/30 focus:border-teal-700/40 focus:outline-none focus:ring-2 focus:ring-teal-700/10 ${showOverlay ? "text-transparent caret-transparent" : "text-foreground"}`}
-      />
-      {showOverlay && (
-        <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-md border border-transparent bg-transparent px-2.5 py-1.5 text-sm break-words whitespace-pre-wrap" aria-hidden>
-          <ExpressionOverlay text={value} variables={variables} fields={fields} />
-        </div>
-      )}
-    </div>
-  );
-}
+// One height/border/focus style for every control in a rule row so they line up.
+// Colors are split out because Tailwind can't override a conflicting class by order.
+const CONTROL_BASE = "h-9 rounded-md border px-2.5 text-sm placeholder:text-foreground/30 focus:border-teal-700/40 focus:outline-none focus:ring-2 focus:ring-teal-700/10";
+const CONTROL_CLS = `${CONTROL_BASE} border-foreground/12 bg-white text-foreground`;
+const FORMULA_BOX_CLS = "min-h-9 rounded-md border border-foreground/12 bg-white px-2.5 py-[7px] text-sm leading-5 text-foreground placeholder:text-foreground/30 focus:border-teal-700/40 focus:outline-none focus:ring-2 focus:ring-teal-700/10";
+const ROW_LABEL_CLS = "flex h-9 w-10 shrink-0 items-center text-sm font-medium text-foreground/40";
 
 // ─── Condition editor ─────────────────────────────────────────────────────────
 
@@ -238,7 +174,30 @@ function ConditionEditor({
   onChange: (c: { fieldId: string; operator: string; value: string }) => void;
 }) {
   const source = fields.find((f) => f.id === condition.fieldId);
-  const isLhsMath = !source && condition.fieldId.trim() !== "";
+  // Formula mode = the left side is an expression rather than one field id. It's
+  // derived from the data (anything that isn't a bare field id), plus a local flag
+  // so toggling it on keeps the current field as the formula's starting point.
+  const [formulaOn, setFormulaOn] = useState(false);
+  const isLhsMath = formulaOn || (!source && condition.fieldId.trim() !== "");
+
+  const FORMULA_OPTION = "__formula__";
+  const firstNumberField = fields.find((f) => f.value_kind === "number");
+  const enterFormula = () => {
+    setFormulaOn(true);
+    // Seed the formula with the current field when it's numeric, else the first numeric one.
+    if (source?.value_kind !== "number" && firstNumberField)
+      onChange({ fieldId: firstNumberField.id, operator: defaultOperatorForKind("number"), value: defaultValueForKind("number") });
+  };
+  const exitFormula = () => {
+    setFormulaOn(false);
+    if (source) return; // still a bare field id — nothing to convert
+    // Collapse the formula back to the field it was built from.
+    const next = fields.find((f) => extractTokens(condition.fieldId).fields.includes(f.id)) ?? fields[0];
+    if (!next) return;
+    onChange(next.value_kind === "number"
+      ? { ...condition, fieldId: next.id }
+      : { fieldId: next.id, operator: defaultOperatorForKind(next.value_kind), value: defaultValueForKind(next.value_kind) });
+  };
   const effectiveKind = isLhsMath ? "number" : (source?.value_kind ?? "text");
 
   const ops = OPERATORS_BY_KIND[effectiveKind] ?? [];
@@ -260,41 +219,51 @@ function ConditionEditor({
   const supportsOffset = effectiveKind === "date"; // Numbers use ExpressionInput now
   const valueMode: "literal" | "variable" = isExprMode ? "variable" : "literal";
 
-  const selectCls = "rounded-md border border-foreground/12 bg-white px-2.5 py-1.5 text-sm text-foreground focus:border-teal-700/40 focus:outline-none focus:ring-2 focus:ring-teal-700/10";
-  const smallInputCls = "rounded-md border border-foreground/12 bg-white px-2.5 py-1.5 text-sm text-foreground placeholder:text-foreground/30 focus:border-teal-700/40 focus:outline-none focus:ring-2 focus:ring-teal-700/10";
+  const selectCls = `${CONTROL_CLS} max-w-[14rem]`;
+  const smallInputCls = CONTROL_CLS;
   const opLabels: Record<string, string> = effectiveKind === "date"
     ? { "==": "is on", "!=": "is not on", ">": "is after", ">=": "is on or after", "<": "is before", "<=": "is on or before" }
     : { "==": "equals", "!=": "doesn't equal", ">": "is more than", ">=": "is at least", "<": "is less than", "<=": "is at most" };
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="text-sm font-medium text-foreground/40">If</span>
-
+    <div className="flex items-start gap-2">
+      <span className={ROW_LABEL_CLS}>If</span>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
       {isLhsMath ? (
-        <div className="flex items-center gap-1">
-          <ExpressionInput value={condition.fieldId} onChange={(v) => onChange({ ...condition, fieldId: v })} variables={customVars} fields={fields} placeholder="math expression" />
-          <button type="button" onClick={() => onChange({ ...condition, fieldId: fields[0]?.id ?? "" })} className="text-[11px] text-foreground/40 hover:text-foreground/70" title="Switch to field dropdown">×</button>
-        </div>
+        <div className="w-64"><TokenInput
+          value={condition.fieldId}
+          onChange={(v) => onChange({ ...condition, fieldId: v })}
+          variables={customVars}
+          fields={fields}
+          numericOnly
+          boxClassName={FORMULA_BOX_CLS}
+          placeholder="e.g. [Income] / 3"
+          trailing={
+            <button type="button" onClick={exitFormula} title="Use a single field instead" aria-label="Use a single field instead" className="rounded px-1.5 py-0.5 text-sm text-foreground/40 hover:bg-foreground/5 hover:text-foreground/70">↩</button>
+          }
+        /></div>
       ) : (
-        <div className="flex items-center gap-1">
-          <select
-            value={condition.fieldId}
-            onChange={(e) => {
-              const s = fields.find((s) => s.id === e.target.value);
-              if (!s) return;
-              onChange({ fieldId: s.id, operator: defaultOperatorForKind(s.value_kind), value: defaultValueForKind(s.value_kind) });
-            }}
-            className={selectCls}
-          >
-            {fields.length === 0 && <option value="">— no linked fields —</option>}
-            {fields.map((s) => (
-              <option key={s.id} value={s.id}>{s.label || s.id}</option>
-            ))}
-          </select>
-          {source?.value_kind === "number" && (
-            <button type="button" onClick={() => onChange({ ...condition, fieldId: condition.fieldId + " + 0" })} className="rounded bg-foreground/5 px-1.5 py-0.5 text-[10px] font-medium text-foreground/40 hover:bg-foreground/10 hover:text-foreground/70" title="Switch to math expression">ƒx</button>
+        <select
+          value={condition.fieldId}
+          onChange={(e) => {
+            if (e.target.value === FORMULA_OPTION) return enterFormula();
+            const s = fields.find((s) => s.id === e.target.value);
+            if (!s) return;
+            onChange({ fieldId: s.id, operator: defaultOperatorForKind(s.value_kind), value: defaultValueForKind(s.value_kind) });
+          }}
+          className={selectCls}
+        >
+          {fields.length === 0 && <option value="">— no linked fields —</option>}
+          {fields.map((s) => (
+            <option key={s.id} value={s.id}>{s.label || s.id}</option>
+          ))}
+          {firstNumberField && (
+            <>
+              <hr />
+              <option value={FORMULA_OPTION}>ƒx Custom formula…</option>
+            </>
           )}
-        </div>
+        </select>
       )}
 
       <select value={effectiveOp} onChange={(e) => onChange({ ...condition, operator: e.target.value })} className={selectCls}>
@@ -302,7 +271,7 @@ function ConditionEditor({
       </select>
 
       {effectiveKind === "number" ? (
-        <ExpressionInput value={condition.value} onChange={(v) => onChange({ ...condition, value: v })} variables={customVars} fields={fields} placeholder="value or expression" />
+        <div className="w-64"><TokenInput value={condition.value} onChange={(v) => onChange({ ...condition, value: v })} variables={customVars} fields={fields} numericOnly boxClassName={FORMULA_BOX_CLS} placeholder="value or formula" /></div>
       ) : isDropdownValue ? (
         effectiveKind === "boolean" ? (
           <select value={condition.value} onChange={(e) => onChange({ ...condition, value: e.target.value })} className={selectCls}>
@@ -377,8 +346,15 @@ function ConditionEditor({
               className={`w-32 ${smallInputCls}`}
             />
           )}
+          {/* Offsets ("30 days after …") only exist relative to a date variable — say so instead of hiding it. */}
+          {effectiveKind === "date" && matchingVars.length === 0 && (
+            <span className="text-[11px] text-foreground/40">
+              Need a relative date, like 30 days after availability? Add a date variable under Advanced → Variables.
+            </span>
+          )}
         </>
       )}
+      </div>
     </div>
   );
 }
@@ -391,6 +367,7 @@ export default function FlowEditor({
   customVariables = [],
   aiInstructions,
   onChange,
+  readOnly = false,
   onCreateField,
   externalFocus,
 }: {
@@ -398,7 +375,8 @@ export default function FlowEditor({
   fields: LandlordField[];
   customVariables?: PropertyVariable[];
   aiInstructions?: { rejectionPrompt?: string };
-  onChange: (qs: Question[]) => void;
+  readOnly?: boolean;
+  onChange?: (qs: Question[]) => void;
   onCreateField?: (label: string) => string;
   externalFocus?: { id: string; target: { questionId?: string; branchId?: string } } | null;
 }) {
@@ -407,13 +385,10 @@ export default function FlowEditor({
   const [fieldPickerOpen, setFieldPickerOpen] = useState(false);
   const [fieldPickerAnchor, setFieldPickerAnchor] = useState<DOMRect | null>(null);
   const fieldPickerBtnRef = useRef<HTMLButtonElement>(null);
-  const [varPickerOpen, setVarPickerOpen] = useState(false);
-  const [varPickerAnchor, setVarPickerAnchor] = useState<DOMRect | null>(null);
-  const varPickerBtnRef = useRef<HTMLButtonElement>(null);
   const questionInputRef = useRef<HTMLTextAreaElement>(null);
-  const questionCursorRef = useRef<number>(0);
-  const [questionFocused, setQuestionFocused] = useState(false);
   const [dragSubIdx, setDragSubIdx] = useState<number | null>(null);
+  const [dragPath, setDragPath] = useState<NavPath | null>(null);
+  const [dragOverQid, setDragOverQid] = useState<string | null>(null);
   const [dragOverSubIdx, setDragOverSubIdx] = useState<number | null>(null);
   const sidebarRef = useRef<HTMLDivElement>(null);
 
@@ -442,7 +417,6 @@ export default function FlowEditor({
   const treeItems = buildTree(questions, [], focusedPath, [], 0);
   const focusedQuestion = getAtPath(questions, focusedPath);
   const currentItem = treeItems.find((t) => pathsEqual(t.path, focusedPath));
-  const activeBranch = focusedQuestion?.branches.find((b) => b.id === activeBranchId) ?? null;
 
   const lockedFieldIds = useMemo(() => {
     if (!focusedQuestion) return new Set<string>();
@@ -467,32 +441,18 @@ export default function FlowEditor({
   // ── Mutation helpers ────────────────────────────────────────────────────────
 
   function mutate(fn: (q: Question) => Question) {
-    onChange(updateAtPath(questions, focusedPath, fn));
+    onChange?.(updateAtPath(questions, focusedPath, fn));
   }
 
   function updateBranch(branchId: string, fn: (b: Branch) => Branch) {
     mutate((q) => ({ ...q, branches: q.branches.map((b) => (b.id === branchId ? fn(b) : b)) }));
   }
 
-  function insertVarIntoQuestion(token: string) {
-    if (!focusedQuestion) return;
-    const pos = questionCursorRef.current;
-    const text = focusedQuestion.text;
-    const newText = text.slice(0, pos) + token + text.slice(pos);
-    const newPos = pos + token.length;
-    questionCursorRef.current = newPos;
-    mutate((q) => ({ ...q, text: newText }));
-    requestAnimationFrame(() => {
-      questionInputRef.current?.focus();
-      questionInputRef.current?.setSelectionRange(newPos, newPos);
-    });
-  }
-
   // ── Actions ─────────────────────────────────────────────────────────────────
 
   function addTopLevelQuestion() {
     const newQ: Question = { id: `q_${generateId()}`, text: "", fieldIds: [], sort_order: questions.length, branches: [] };
-    onChange([...questions, newQ]);
+    onChange?.([...questions, newQ]);
     setFocusedPath([{ questionId: newQ.id }]);
     setActiveBranchId(null);
   }
@@ -503,7 +463,7 @@ export default function FlowEditor({
 
     if (focusedPath.length === 1) {
       // Top-level question
-      onChange(questions.filter((q) => q.id !== qid).map((q, i) => ({ ...q, sort_order: i })));
+      onChange?.(questions.filter((q) => q.id !== qid).map((q, i) => ({ ...q, sort_order: i })));
       setFocusedPath([]);
       setActiveBranchId(null);
       return;
@@ -520,38 +480,32 @@ export default function FlowEditor({
           : b,
       ),
     }));
-    onChange(newQs);
+    onChange?.(newQs);
     setFocusedPath(parentPath.map((s) => ({ questionId: s.questionId })));
     setActiveBranchId(parentStep.branchId ?? null);
   }
 
-  function moveQuestion(dir: "up" | "down") {
-    if (!focusedQuestion) return;
-    const qid = focusedQuestion.id;
-
-    if (focusedPath.length === 1) {
-      const idx = questions.findIndex((q) => q.id === qid);
-      const next = idx + (dir === "up" ? -1 : 1);
-      if (next < 0 || next >= questions.length) return;
-      const reordered = [...questions];
-      [reordered[idx], reordered[next]] = [reordered[next], reordered[idx]];
-      onChange(reordered.map((q, i) => ({ ...q, sort_order: i })));
+  // Drag-reorder in the sidebar. Only siblings (same parent question + branch) can swap places.
+  function reorderSibling(fromPath: NavPath, toPath: NavPath) {
+    const parentPath = fromPath.slice(0, -1);
+    if (!pathsEqual(parentPath, toPath.slice(0, -1))) return;
+    const fromId = fromPath[fromPath.length - 1].questionId;
+    const toId = toPath[toPath.length - 1].questionId;
+    if (fromId === toId) return;
+    const move = (list: Question[]) => {
+      const next = [...list];
+      const [moved] = next.splice(list.findIndex((q) => q.id === fromId), 1);
+      next.splice(list.findIndex((q) => q.id === toId), 0, moved); // lands in the target's slot
+      return next;
+    };
+    if (parentPath.length === 0) {
+      onChange?.(move(questions).map((q, i) => ({ ...q, sort_order: i })));
       return;
     }
-
-    const parentPath = focusedPath.slice(0, -1);
-    const parentStep = parentPath[parentPath.length - 1];
-    onChange(updateAtPath(questions, parentPath, (parentQ) => ({
+    const branchId = parentPath[parentPath.length - 1].branchId;
+    onChange?.(updateAtPath(questions, parentPath, (parentQ) => ({
       ...parentQ,
-      branches: parentQ.branches.map((b) => {
-        if (b.id !== parentStep.branchId) return b;
-        const idx = b.subQuestions.findIndex((sq) => sq.id === qid);
-        const next = idx + (dir === "up" ? -1 : 1);
-        if (next < 0 || next >= b.subQuestions.length) return b;
-        const reordered = [...b.subQuestions];
-        [reordered[idx], reordered[next]] = [reordered[next], reordered[idx]];
-        return { ...b, subQuestions: reordered };
-      }),
+      branches: parentQ.branches.map((b) => (b.id === branchId ? { ...b, subQuestions: move(b.subQuestions) } : b)),
     })));
   }
 
@@ -593,13 +547,18 @@ export default function FlowEditor({
   // ── Render ──────────────────────────────────────────────────────────────────
 
   return (
-    <div className="grid min-h-[560px] gap-3" style={{ gridTemplateColumns: "260px 1fr" }}>
+    <div className="grid min-h-[560px] content-start gap-3 md:grid-cols-[260px_minmax(0,1fr)]">
 
       {/* ── Left: flow tree ──────────────────────────────────────────────── */}
       <div className="rounded-lg border border-black/8 bg-white p-2">
         <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-wider text-foreground/70">Flow</p>
         <div ref={sidebarRef} className="space-y-px">
-          {treeItems.map((item) => {
+          {treeItems.map((item, idx) => {
+            // Insertion line: dragged item lands in the target's slot, so moving down → below it, up → above it.
+            const dragIdx = dragPath ? treeItems.findIndex((t) => pathsEqual(t.path, dragPath)) : -1;
+            const dropLine = (qid: string) =>
+              dragOverQid !== qid || dragIdx === idx ? "" :
+              dragIdx < idx ? "shadow-[inset_0_-2px_0_0_var(--color-teal-500)] " : "shadow-[inset_0_2px_0_0_var(--color-teal-500)] ";
             const isCurrent = pathsEqual(item.path, focusedPath);
             const isOpen = item.hasChildren && focusedIds.has(item.question.id);
             return (
@@ -608,12 +567,21 @@ export default function FlowEditor({
                 data-qid={item.question.id}
                 role="button"
                 tabIndex={0}
+                draggable={!readOnly}
+                onDragStart={() => setDragPath(item.path)}
+                onDragOver={(e) => {
+                  if (dragPath && pathsEqual(dragPath.slice(0, -1), item.path.slice(0, -1))) { e.preventDefault(); setDragOverQid(item.question.id); }
+                }}
+                onDrop={() => { if (dragPath) reorderSibling(dragPath, item.path); setDragPath(null); setDragOverQid(null); }}
+                onDragEnd={() => { setDragPath(null); setDragOverQid(null); }}
                 onClick={() => {
                   setFocusedPath(item.path);
                   setActiveBranchId(item.question.branches[0]?.id ?? null);
                 }}
                 onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { setFocusedPath(item.path); setActiveBranchId(item.question.branches[0]?.id ?? null); } }}
                 className={`flex cursor-pointer items-center gap-1.5 rounded-md py-1 text-xs transition-colors ${
+                  dropLine(item.question.id)
+                }${dragPath?.[dragPath.length - 1].questionId === item.question.id ? "opacity-40 " : ""}${
                   isCurrent
                     ? "bg-teal-50 font-medium text-teal-800"
                     : "text-foreground/70 hover:bg-[#f7f9f8] hover:text-foreground/70"
@@ -637,6 +605,7 @@ export default function FlowEditor({
         </div>
         <button
           type="button"
+          hidden={readOnly}
           onClick={addTopLevelQuestion}
           className="mt-3 px-2 text-[11px] text-teal-700 hover:text-teal-900"
         >
@@ -648,8 +617,8 @@ export default function FlowEditor({
       <div className="flex min-w-0 flex-col rounded-lg border border-black/8 bg-white p-4">
         {!focusedQuestion ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 text-foreground/60">
-            <p className="text-sm">Select a question from the flow</p>
-            <button type="button" onClick={addTopLevelQuestion} className="text-xs text-teal-700 hover:text-teal-900">
+            <p className="text-sm">{questions.length ? "Select a question from the flow" : "No questions in this flow yet."}</p>
+            <button hidden={readOnly} type="button" onClick={addTopLevelQuestion} className="text-xs text-teal-700 hover:text-teal-900">
               + add first question
             </button>
           </div>
@@ -684,44 +653,28 @@ export default function FlowEditor({
               </span>
             </div>
 
-            {/* Question card */}
-            <div className="flex flex-col rounded-xl border border-black/8 bg-white">
+            {/* Question — sits directly in the panel; the panel is the only frame */}
+            <div className="flex flex-col">
 
               {/* Question text + metadata */}
-              <div className="flex flex-col gap-3 p-5 pb-4">
-                {(() => {
-                  const hasTokens = /\{\{[a-z][a-z0-9_]*(?:\s*[+\-*]\s*\d+(?:\.\d+)?)?\}\}/.test(focusedQuestion.text);
-                  const showOverlay = hasTokens && !questionFocused;
-                  return (
-                    <div className="relative">
-                      <TextareaAutosize
-                        ref={questionInputRef}
-                        minRows={1}
-                        value={focusedQuestion.text}
-                        onChange={(e) => mutate((q) => ({ ...q, text: e.target.value }))}
-                        onSelect={() => { questionCursorRef.current = questionInputRef.current?.selectionStart ?? 0; }}
-                        onFocus={() => setQuestionFocused(true)}
-                        onBlur={() => { setQuestionFocused(false); questionCursorRef.current = questionInputRef.current?.selectionStart ?? questionCursorRef.current; }}
-                        placeholder="Type the question the AI will ask…"
-                        className={`w-full resize-none rounded-lg border border-foreground/10 bg-[#f7f9f8] px-4 py-3 text-base placeholder:text-foreground/25 focus:border-teal-700/40 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/20 ${showOverlay ? "text-transparent caret-transparent" : "text-foreground"}`}
-                      />
-                      {showOverlay && (
-                        <div
-                          className="pointer-events-none absolute inset-0 overflow-hidden rounded-lg border border-transparent bg-[#f7f9f8] px-4 py-3 text-base break-words whitespace-pre-wrap"
-                          aria-hidden
-                        >
-                          <ExpressionOverlay text={focusedQuestion.text} variables={customVariables} fields={fields} />
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
+              <fieldset disabled={readOnly} className="flex min-w-0 flex-col gap-3 pb-4 disabled:[&_button]:hidden">
+                <TokenInput
+                  inputRef={questionInputRef}
+                  value={focusedQuestion.text}
+                  onChange={(t) => mutate((q) => ({ ...q, text: t }))}
+                  fields={fields}
+                  variables={customVariables}
+                  withFields={false}
+                  readOnly={readOnly}
+                  placeholder="Type the question the AI will ask…"
+                  boxClassName="rounded-lg border border-foreground/10 bg-[#f7f9f8] px-4 py-3 text-base leading-7 text-foreground placeholder:text-foreground/25 focus:border-teal-700/40 focus:outline-none focus:ring-2 focus:ring-teal-700/20"
+                />
 
                 {/* Captures + insert — single row */}
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-0.5">
                   {/* Captures */}
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[10px] text-foreground/30">Captures</span>
+                    <span className="text-[11px] text-foreground/40">Saves answer to</span>
                     {focusedQuestion.fieldIds.length > 0 ? (
                       <>
                         {focusedQuestion.fieldIds.map((fid) => {
@@ -769,26 +722,6 @@ export default function FlowEditor({
                     />
                   </div>
 
-                  {/* Insert variable picker */}
-                  {customVariables.length > 0 && (
-                    <div className="relative">
-                      <button
-                        ref={varPickerBtnRef}
-                        type="button"
-                        onClick={() => { setVarPickerAnchor(varPickerBtnRef.current?.getBoundingClientRect() ?? null); setVarPickerOpen(true); }}
-                        className="rounded border border-violet-200/70 bg-violet-50/60 px-2 py-0.5 text-[11px] font-medium text-violet-600/80 transition-colors hover:bg-violet-100 hover:text-violet-700"
-                      >
-                        Insert variable
-                      </button>
-                      <VariablePickerPopover
-                        open={varPickerOpen}
-                        anchorRect={varPickerAnchor}
-                        variables={customVariables}
-                        onInsert={(token) => insertVarIntoQuestion(token)}
-                        onClose={() => setVarPickerOpen(false)}
-                      />
-                    </div>
-                  )}
                   {/* Recapture toggle — shown only when question re-uses a field captured upstream */}
                   {focusedQuestion.fieldIds.some((fid) =>
                     questions.some((q) => q.id !== focusedQuestion.id && q.fieldIds.includes(fid))
@@ -804,205 +737,176 @@ export default function FlowEditor({
                     </label>
                   )}
                 </div>
-              </div>
+              </fieldset>
 
-              {/* Branches */}
-              <div className="border-t border-black/6 px-5 pt-4 pb-5">
-              <div className="flex flex-wrap gap-1">
-                {focusedQuestion.branches.map((branch, branchIdx) => {
-                  const cfg = OUTCOME_CFG[branch.outcome];
-                  const isActive = activeBranchId === branch.id;
-                  const fullLabel = describeCondition(branch.condition, fields, customVariables);
-                  return (
-                    <button
-                      key={branch.id}
-                      type="button"
-                      title={fullLabel}
-                      onClick={() => setActiveBranchId(branch.id)}
-                      className={`relative flex items-center gap-1.5 rounded-t-md border px-3 py-1.5 text-[11px] transition-colors ${
-                        isActive
-                          ? "border-black/10 border-b-white bg-white font-medium text-foreground shadow-sm z-10"
-                          : "border-black/8 border-b-transparent bg-[#f7f9f8] text-foreground/50 hover:bg-white hover:text-foreground/70"
-                      }`}
-                    >
-                      <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] font-bold ${cfg.iconCls}`}>
-                        {branchIdx + 1}
-                      </span>
-                      <span className="max-w-[220px] truncate text-[11px]">
-                        {fullLabel}
-                      </span>
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={addBranch}
-                  disabled={focusedQuestion.fieldIds.length === 0}
-                  className="rounded-t-md border border-b-0 border-dashed border-foreground/15 px-3 py-1.5 text-[11px] text-foreground/35 hover:text-foreground/60 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  + add branch
-                </button>
-                {focusedQuestion.fieldIds.length === 0 && (
-                  <span className="self-center text-[10px] text-foreground/30">
-                    — link a field first
-                  </span>
-                )}
-              </div>
+              {/* Branches — one row per branch; the active row expands in place */}
+              <div className="border-t border-black/6 pt-3">
+                <div className="flex flex-col divide-y divide-black/6">
+                  {focusedQuestion.branches.map((branch) => {
+                    const cfg = OUTCOME_CFG[branch.outcome];
+                    if (activeBranchId !== branch.id) {
+                      return (
+                        <button
+                          key={branch.id}
+                          type="button"
+                          onClick={() => setActiveBranchId(branch.id)}
+                          className="-mx-2 flex items-start gap-3 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-foreground/[0.03]"
+                        >
+                          <span className="mt-1 min-w-0 flex-1 truncate text-foreground/80">
+                            <span className="text-foreground/45">If </span>
+                            {describeCondition(branch.condition, fields, customVariables)}
+                          </span>
+                          <span className="mt-1 shrink-0 text-foreground/45">→ <span className={`font-medium ${cfg.textCls}`}>{cfg.label}</span></span>
+                        </button>
+                      );
+                    }
+                    return (
+                      <div key={branch.id} className="flex items-start gap-3 py-3">
+                        <div className="flex min-w-0 flex-1 flex-col gap-3">
+                          <fieldset disabled={readOnly} className="flex flex-col gap-3 disabled:[&_button]:hidden">
+                            <ConditionEditor
+                              condition={branch.condition}
+                              fields={fields}
+                              customVars={customVariables}
+                              onChange={(c) => updateBranch(branch.id, (b) => ({ ...b, condition: c }))}
+                            />
+                            <div className="flex items-center gap-2">
+                              <span className={ROW_LABEL_CLS}>Then</span>
+                              <select
+                                value={branch.outcome}
+                                onChange={(e) =>
+                                  updateBranch(branch.id, (b) => ({
+                                    ...b,
+                                    outcome: e.target.value as BranchOutcome,
+                                    subQuestions: e.target.value === "followups" ? b.subQuestions : [],
+                                  }))
+                                }
+                                className={`${CONTROL_BASE} w-fit font-medium ${cfg.activeCls}`}
+                              >
+                                {(Object.entries(OUTCOME_CFG) as [BranchOutcome, OutcomeCfg][]).map(([outcome, c]) => (
+                                  <option key={outcome} value={outcome} className={`bg-white ${c.textCls}`}>{c.label}</option>
+                                ))}
+                              </select>
+                            </div>
+                          </fieldset>
 
-              {/* Active branch body */}
-              {activeBranch ? (
-                <div className="overflow-hidden rounded-b-lg rounded-tr-lg border border-black/10 bg-white -mt-px relative z-0">
-
-                  {/* Sentence builder */}
-                  <div className="p-4 flex flex-col gap-4">
-                    <ConditionEditor
-                      condition={activeBranch.condition}
-                      fields={fields}
-                      customVars={customVariables}
-                      onChange={(c) => updateBranch(activeBranch.id, (b) => ({ ...b, condition: c }))}
-                    />
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium text-foreground/40">then</span>
-                      <select
-                        value={activeBranch.outcome}
-                        onChange={(e) =>
-                          updateBranch(activeBranch.id, (b) => ({
-                            ...b,
-                            outcome: e.target.value as BranchOutcome,
-                            subQuestions: e.target.value === "followups" ? b.subQuestions : [],
-                          }))
-                        }
-                        className="w-fit rounded-md border border-foreground/12 bg-white px-2.5 py-1.5 text-sm text-foreground focus:border-teal-700/40 focus:outline-none focus:ring-2 focus:ring-teal-700/10"
-                      >
-                        {(Object.entries(OUTCOME_CFG) as [BranchOutcome, OutcomeCfg][]).map(([outcome, cfg]) => (
-                          <option key={outcome} value={outcome}>{cfg.label}</option>
-                        ))}
-                      </select>
-                    </div>
-
-                    {/* Follow-up questions */}
-                    {activeBranch.outcome === "followups" && (
-                      <div className="flex flex-col gap-2">
-                        {activeBranch.subQuestions.map((sq, sqIdx) => {
-                          const sqItem = treeItems.find((t) => t.question.id === sq.id);
-                          const isDraggingOver = dragOverSubIdx === sqIdx && dragSubIdx !== sqIdx;
-                          return (
-                            <div
-                              key={sq.id}
-                              draggable
-                              onDragStart={() => setDragSubIdx(sqIdx)}
-                              onDragOver={(e) => { e.preventDefault(); setDragOverSubIdx(sqIdx); }}
-                              onDrop={() => {
-                                if (dragSubIdx === null || dragSubIdx === sqIdx) { setDragSubIdx(null); setDragOverSubIdx(null); return; }
-                                const sqs = [...activeBranch.subQuestions];
-                                const [moved] = sqs.splice(dragSubIdx, 1);
-                                sqs.splice(sqIdx, 0, moved);
-                                updateBranch(activeBranch.id, (b) => ({ ...b, subQuestions: sqs }));
-                                setDragSubIdx(null); setDragOverSubIdx(null);
-                              }}
-                              onDragEnd={() => { setDragSubIdx(null); setDragOverSubIdx(null); }}
-                              className={`flex items-center gap-2 rounded-lg border p-2.5 max-w-xl transition-colors ${
-                                isDraggingOver ? "border-teal-400 bg-teal-50" : "border-teal-100 bg-teal-50/40"
-                              } ${dragSubIdx === sqIdx ? "opacity-40" : ""}`}
-                            >
-                              <span className="shrink-0 cursor-grab text-foreground/25 hover:text-foreground/50 active:cursor-grabbing">
-                                <svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor" aria-hidden>
-                                  <circle cx="3" cy="2.5" r="1.2"/><circle cx="9" cy="2.5" r="1.2"/>
-                                  <circle cx="3" cy="7" r="1.2"/><circle cx="9" cy="7" r="1.2"/>
-                                  <circle cx="3" cy="11.5" r="1.2"/><circle cx="9" cy="11.5" r="1.2"/>
-                                </svg>
-                              </span>
-                              <span className="w-6 shrink-0 font-mono text-[10px] text-teal-600">
-                                {sqItem?.label ?? "—"}
-                              </span>
-                              <span className="flex-1 truncate text-sm text-foreground/80 italic">
-                                {sq.text ? `"${sq.text}"` : <em className="text-foreground/35">&quot;untitled&quot;</em>}
-                              </span>
+                          {/* Follow-up questions */}
+                          {branch.outcome === "followups" && (
+                            <div className="flex flex-col gap-1 pl-12">
+                              {branch.subQuestions.map((sq, sqIdx) => {
+                                const sqItem = treeItems.find((t) => t.question.id === sq.id);
+                                const isDraggingOver = dragOverSubIdx === sqIdx && dragSubIdx !== sqIdx;
+                                return (
+                                  <div
+                                    key={sq.id}
+                                    draggable={!readOnly}
+                                    onDragStart={() => setDragSubIdx(sqIdx)}
+                                    onDragOver={(e) => { e.preventDefault(); setDragOverSubIdx(sqIdx); }}
+                                    onDrop={() => {
+                                      if (dragSubIdx === null || dragSubIdx === sqIdx) { setDragSubIdx(null); setDragOverSubIdx(null); return; }
+                                      const sqs = [...branch.subQuestions];
+                                      const [moved] = sqs.splice(dragSubIdx, 1);
+                                      sqs.splice(sqIdx, 0, moved);
+                                      updateBranch(branch.id, (b) => ({ ...b, subQuestions: sqs }));
+                                      setDragSubIdx(null); setDragOverSubIdx(null);
+                                    }}
+                                    onDragEnd={() => { setDragSubIdx(null); setDragOverSubIdx(null); }}
+                                    className={`group flex max-w-xl items-center gap-2 rounded-md px-2 py-1.5 transition-colors ${
+                                      isDraggingOver ? "bg-teal-50 ring-1 ring-teal-400" : "hover:bg-foreground/[0.03]"
+                                    } ${dragSubIdx === sqIdx ? "opacity-40" : ""}`}
+                                  >
+                                    <span className="shrink-0 cursor-grab text-foreground/25 hover:text-foreground/50 active:cursor-grabbing">
+                                      <svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor" aria-hidden>
+                                        <circle cx="3" cy="2.5" r="1.2"/><circle cx="9" cy="2.5" r="1.2"/>
+                                        <circle cx="3" cy="7" r="1.2"/><circle cx="9" cy="7" r="1.2"/>
+                                        <circle cx="3" cy="11.5" r="1.2"/><circle cx="9" cy="11.5" r="1.2"/>
+                                      </svg>
+                                    </span>
+                                    <span className="w-6 shrink-0 font-mono text-[10px] text-teal-600">{sqItem?.label ?? "—"}</span>
+                                    <span className="flex-1 truncate text-sm text-foreground/80">
+                                      {sq.text || <em className="text-foreground/35">Untitled</em>}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => openSubQuestion(branch.id, sq.id)}
+                                      className="shrink-0 text-xs font-medium text-teal-700 hover:text-teal-900"
+                                    >
+                                      {readOnly ? "View →" : "Edit →"}
+                                    </button>
+                                  </div>
+                                );
+                              })}
                               <button
                                 type="button"
-                                onClick={() => openSubQuestion(activeBranch.id, sq.id)}
-                                className="shrink-0 rounded border border-teal-200 bg-white px-2 py-1 text-[11px] font-medium text-teal-700 transition-colors hover:bg-teal-50"
+                                hidden={readOnly}
+                                onClick={() => addSubQuestion(branch.id)}
+                                className="w-fit px-2 text-sm font-medium text-teal-700 hover:text-teal-900"
                               >
-                                Edit →
+                                + Add follow-up question
                               </button>
                             </div>
-                          );
-                        })}
-                        <button
-                          type="button"
-                          onClick={() => addSubQuestion(activeBranch.id)}
-                          className="w-fit text-sm font-medium text-teal-700 hover:text-teal-900"
-                        >
-                          + Add follow-up question
-                        </button>
-                      </div>
-                    )}
+                          )}
 
-                    {/* Rejection message */}
-                    {activeBranch.outcome === "reject" && (
-                      activeBranch.customMessage != null ? (
-                        <div className="flex flex-col gap-1.5 rounded-md border border-foreground/10 bg-foreground/[0.02] p-2.5">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[11px] text-foreground/40">Custom message</span>
-                            <button 
-                              type="button" 
-                              onClick={() => updateBranch(activeBranch.id, (b) => { const next = {...b}; delete next.customMessage; return next; })}
-                              className="text-[10px] text-foreground/35 hover:text-red-500"
+                          {/* Rejection message — empty is treated as "no custom message" everywhere downstream */}
+                          {branch.outcome === "reject" && (
+                            <div className="pl-12">
+                              <TokenInput
+                                value={branch.customMessage ?? ""}
+                                onChange={(t) => updateBranch(branch.id, (b) => ({ ...b, customMessage: t }))}
+                                fields={fields}
+                                variables={customVariables}
+                                withFields={false}
+                                readOnly={readOnly}
+                                placeholder={aiInstructions?.rejectionPrompt || "Message to applicant (optional)"}
+                                boxClassName={FORMULA_BOX_CLS}
+                              />
+                            </div>
+                          )}
+
+                          <div className="flex items-center justify-end gap-4">
+                            <button
+                              type="button"
+                              hidden={readOnly}
+                              onClick={() => deleteBranch(branch.id)}
+                              className="text-xs text-foreground/35 transition-colors hover:text-red-500"
                             >
-                              Remove
+                              Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setActiveBranchId(null)}
+                              className="text-xs font-medium text-teal-700 hover:text-teal-900"
+                            >
+                              Done
                             </button>
                           </div>
-                          <TextareaAutosize
-                            minRows={1}
-                            value={activeBranch.customMessage}
-                            onChange={(e) => updateBranch(activeBranch.id, (b) => ({ ...b, customMessage: e.target.value }))}
-                            placeholder={aiInstructions?.rejectionPrompt || "Explain why the applicant doesn't qualify…"}
-                            className="w-full resize-none rounded-md border border-foreground/10 bg-white px-2 py-1.5 text-sm text-foreground placeholder:text-foreground/30 focus:border-teal-700/30 focus:outline-none focus:ring-1 focus:ring-teal-700/10"
-                          />
                         </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => updateBranch(activeBranch.id, (b) => ({ ...b, customMessage: "" }))}
-                          className="w-fit text-xs text-foreground/40 underline-offset-2 hover:text-foreground/70 hover:underline"
-                        >
-                          + Add custom message
-                        </button>
-                      )
-                    )}
-                  </div>
+                      </div>
+                    );
+                  })}
 
-                  {/* Delete branch */}
-                  <div className="flex justify-end px-4 pb-3">
-                    <button
-                      type="button"
-                      onClick={() => deleteBranch(activeBranch.id)}
-                      className="text-[11px] text-foreground/25 hover:text-red-400 transition-colors"
-                    >
-                      Delete branch
-                    </button>
-                  </div>
                 </div>
-              ) : (
-                <div className="rounded-b-lg rounded-tr-lg border border-dashed border-foreground/10 p-3">
-                  <p className="text-[11px] italic text-foreground/55">
-                    {focusedQuestion.branches.length === 0
-                      ? "No branches — always continues to the next question."
-                      : "Select a branch above to edit it."}
-                  </p>
-                </div>
-              )}
 
-              {focusedQuestion.branches.length > 0 && (
-                <p className="mt-2 text-[11px] italic text-foreground/40">
-                  Default: continue if no branch matches.
-                </p>
-              )}
+                {focusedQuestion.branches.length === 0 && (
+                  <p className="py-2 text-sm text-foreground/45">No rules — always moves on to the next question.</p>
+                )}
+                <div hidden={readOnly} className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={addBranch}
+                    disabled={focusedQuestion.fieldIds.length === 0}
+                    className="text-sm font-medium text-teal-700 hover:text-teal-900 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    + Add rule
+                  </button>
+                  {focusedQuestion.fieldIds.length === 0 && (
+                    <span className="text-xs text-foreground/40">Link a field first</span>
+                  )}
+                </div>
               </div>
             </div>
 
-            <div className="flex items-center justify-between pt-1 pr-14">
+            <div hidden={readOnly} className="pt-1">
               <button
                 type="button"
                 onClick={deleteQuestion}
@@ -1010,24 +914,6 @@ export default function FlowEditor({
               >
                 Delete question
               </button>
-              <div className="flex gap-1">
-                <button
-                  type="button"
-                  onClick={() => moveQuestion("up")}
-                  title="Move up"
-                  className="rounded border border-foreground/10 px-1.5 py-0.5 text-[11px] text-foreground/40 hover:border-foreground/20 hover:text-foreground/70 disabled:opacity-30"
-                >
-                  ↑
-                </button>
-                <button
-                  type="button"
-                  onClick={() => moveQuestion("down")}
-                  title="Move down"
-                  className="rounded border border-foreground/10 px-1.5 py-0.5 text-[11px] text-foreground/40 hover:border-foreground/20 hover:text-foreground/70 disabled:opacity-30"
-                >
-                  ↓
-                </button>
-              </div>
             </div>
 
           </div>

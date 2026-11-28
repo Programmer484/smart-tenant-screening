@@ -39,9 +39,9 @@ function FieldRow({
 }) {
   const uid = useId();
   const [touched, setTouched] = useState(false);
-  // The name (and thus id) is editable only while the field is brand new — once
-  // committed it is fixed, because stored answers are keyed by field id. To
-  // retire a field, archive it instead of renaming.
+  // While brand new, the name also sets the id. Once committed the id is frozen
+  // (stored answers, questions and rules are keyed by it) — only the label stays
+  // editable, as a display-only rename.
   const [isNew, setIsNew] = useState(!!(field as { _isNew?: boolean })._isNew);
   const emptyLabelError = touched && !field.label.trim() ? "Label is required" : null;
   const duplicateLabelError = field.label.trim() &&
@@ -75,6 +75,16 @@ function FieldRow({
     onChange(next);
     labelBeforeEdit.current = label;
     setIsNew(false);
+  }
+
+  function handleRenameBlur() {
+    const label = field.label.trim();
+    if (!label || duplicateLabelError) {
+      onChange({ ...field, label: labelBeforeEdit.current });
+      return;
+    }
+    if (label !== field.label) onChange({ ...field, label });
+    labelBeforeEdit.current = label;
   }
 
   return (
@@ -128,8 +138,20 @@ function FieldRow({
             />
           ) : (
             <div className="flex items-center gap-2">
-              <span className="text-sm text-foreground">{field.label}</span>
-              <code className="font-mono text-[11px] text-foreground/35">{field.id}</code>
+              <input
+                type="text"
+                aria-label="Field label"
+                value={field.label}
+                onChange={(e) => onChange({ ...field, label: e.target.value })}
+                onFocus={() => { labelBeforeEdit.current = field.label; }}
+                onBlur={handleRenameBlur}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                  if (e.key === "Escape") { onChange({ ...field, label: labelBeforeEdit.current }); requestAnimationFrame(() => (e.target as HTMLInputElement).blur()); }
+                }}
+                className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1.5 py-0.5 -mx-1.5 text-sm text-foreground hover:border-foreground/12 focus:border-teal-700/40 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/10"
+              />
+              <code className="shrink-0 font-mono text-[11px] text-foreground/35" title="Id — fixed; answers and rules reference it">{field.id}</code>
               {field.archived && (
                 <span className="rounded-full bg-foreground/10 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-foreground/45">
                   Archived

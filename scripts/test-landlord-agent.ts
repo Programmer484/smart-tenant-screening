@@ -12,7 +12,7 @@
  * Requires CLAUDE_API_KEY in env.
  */
 
-import { POST as agentRoute } from "../app/api/property-agent/route";
+import { runPropertyAgent } from "../app/api/property-agent/route";
 import { computeAnthropicCost } from "../lib/pricing";
 import type { LandlordField } from "../lib/landlord-field";
 import type { Question } from "../lib/question";
@@ -170,16 +170,12 @@ async function runCase(c: Case): Promise<{
     // intentionally no propertyId — skips DB attribution but still returns usages
   };
 
-  const req = new Request("http://localhost/api/property-agent", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-
   const t0 = Date.now();
-  const res = await agentRoute(req);
+  const res = await runPropertyAgent(process.env.CLAUDE_API_KEY!, body, null, null);
+  // The route streams NDJSON phase events; the last line is "done" (or "error").
+  const lines = (await res.text()).trim().split("\n");
   const durationMs = Date.now() - t0;
-  const data = (await res.json()) as AgentResponse;
+  const data = JSON.parse(lines[lines.length - 1]) as AgentResponse;
 
   if (data.error) {
     return {

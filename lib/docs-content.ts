@@ -133,7 +133,7 @@ The description acts as the "brain" for the AI during the chat interview. When a
 **Best Practices:**
 - Rely on the AI Assistant to generate fields for you. If you ask the AI to "Add a question about pets", it will automatically create a "has_pets" boolean field.
 - Ensure Enum fields have clear, distinct options.
-- Keep field IDs in \`snake_case\` (e.g., \`monthly_income\`) for consistency.`,
+- Give every field a clear, unique name. You'll see these names in rules and formulas, e.g. \`[Monthly income]\`.`,
   },
   {
     id: "questions",
@@ -152,7 +152,7 @@ You can create dynamic conversation paths using branches.
 - If they answer "No", the branch is skipped.
 
 **Variables in Questions:**
-You can inject dynamic text into your questions using variables. If you write: "The rent is {{monthly_rent}} per month. Does that work for you?", the AI will replace \`{{monthly_rent}}\` with the value you defined in the Variables tab.
+You can insert variables into question text. Type \`{\` in the question box and pick a variable from the list (or click the **+** inside the box). It shows up in violet, like: "The rent is \`{Monthly rent}\` per month. Does that work for you?" Applicants see the actual value, e.g. "The rent is $2,500 per month."
 
 **Best Practices:**
 - Write questions conversationally. The AI will adopt this phrasing.
@@ -165,17 +165,27 @@ You can inject dynamic text into your questions using variables. If you write: "
     content: `The **Variables** section (under the **Advanced** menu) allows you to define reusable values that act as the single source of truth for your property's numbers and policies.
 
 **What are Variables?**
-Variables are key-value pairs (like \`monthly_rent = 2500\`) that you can reference throughout your Questions and Rules.
+Variables are named values (like **Monthly rent** = 2500) that you can reference throughout your Questions and Rules.
+
+**How references look:**
+- \`{Variable name}\` in curly braces, shown in violet, is a **variable** (a value you set for the property).
+- \`[Field name]\` in square brackets, shown in teal, is a **field** (an answer the applicant gives). Fields can be used in rules, not in question text.
+- A name underlined in red doesn't match any field or variable. Check the spelling or pick it from the list.
+- You never need to type exact names: type \`{\` or \`[\` in any box that accepts them (or click **+**) and choose from the list.
 
 **How to Use Them:**
-1. **In Questions:** Use the \`{{variable_id}}\` syntax in your question text. Example: "Our minimum lease is {{lease_length}} months." If you ever change the lease length in the Variables tab, all your questions update automatically.
-2. **In Rules:** You can use variables as the threshold for branch rules. Example: Reject if \`monthly_income\` < \`{{minimum_income}}\`. You can even do math: Reject if \`move_in_date\` > \`{{availability_date}} + 30\`.
+1. **In Questions:** Type \`{\` in the question text and pick a variable. Example: "Our minimum lease is \`{Lease length}\` months." If you change the lease length in the Variables tab, every question updates automatically.
+2. **In Rules:** Use a variable as the value a rule compares against. Example: Reject if Monthly income is less than \`{Minimum income}\`. For dates, use the Variable toggle and add an offset, e.g. Reject if Move-in date is after \`{Availability date} + 30\` days.
+3. **In Rejection Messages:** Type \`{\` in a Reject rule's message, e.g. "Your income is below our minimum of \`{Minimum income}\`." Applicants see the actual value.
+4. **In Formulas:** For number rules, choose **ƒx Custom formula…** at the bottom of the field dropdown to combine fields, variables and maths. Example: \`[Monthly income] / {Monthly rent}\` is less than \`3\`.
+
+Renaming a field or variable updates it everywhere it's used. Nothing breaks.
 
 **Common Variables to Create:**
-- \`monthly_rent\` — e.g., 2500
-- \`minimum_income\` — e.g., 7500 (often 3x rent)
-- \`availability_date\` — e.g., 2026-08-01
-- \`security_deposit\` — e.g., 2500
+- **Monthly rent**: e.g., 2500
+- **Minimum income**: e.g., 7500 (often 3x rent)
+- **Availability date**: e.g., 2026-08-01
+- **Security deposit**: e.g., 2500
 
 **Best Practices:**
 - Use variables for any number or date that might change in the future. It saves you from having to hunt down hardcoded values inside question text or rule logic.`,
@@ -189,7 +199,7 @@ Variables are key-value pairs (like \`monthly_rent = 2500\`) that you can refere
 Rules in RentScreen are actually powered by the branches attached to your questions. The Rules tab aggregates all these branches and displays them in a clear, easy-to-read format.
 
 **Rule Outcomes:**
-- **Reject:** The hard disqualifier. If an applicant triggers a Reject rule (e.g., \`has_evictions == true\`), the chat politely informs them they don't meet the criteria and ends the interview.
+- **Reject:** The hard disqualifier. If an applicant triggers a Reject rule (e.g., "If Has prior evictions is Yes → Reject"), the chat politely informs them they don't meet the criteria and ends the interview.
 - **Follow-ups:** Navigates the applicant down a specific path of sub-questions based on their answer.
 - **Continue:** The default, which just moves to the next question.
 

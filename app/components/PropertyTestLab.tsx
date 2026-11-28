@@ -10,6 +10,7 @@ import {
   type WalkTrace,
 } from "@/lib/testing/treeWalker";
 import { validatePublishableProperty } from "@/lib/property-validation";
+import { interpolateVars } from "@/lib/chat-engine";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -33,7 +34,7 @@ type JumpDiagnostics = {
     avoid: Array<{ fieldId: string; operator: string; value: string; outcome: string }>;
   }>;
   attempts: Array<{
-    label: "initial" | "retry";
+    label: "solver";
     answers: Record<string, string>;
     failuresAfter: FieldFailure[];
   }>;
@@ -66,6 +67,8 @@ type ChatState = {
   greeted: boolean;
   /** Last error from the chat API, if any. */
   error?: string;
+  /** Counters the chat route hands back for in-memory chats (off-topic count, qualified follow-ups, recapture). */
+  server?: Record<string, unknown>;
 };
 
 type Props = {
@@ -79,6 +82,12 @@ type Props = {
   testPersonas: Persona[];
   onTestPersonasChange: (personas: Persona[]) => void;
 };
+
+/** Recapture questions the chat has already asked (the chat route returns them in `state`). */
+function completedSet(chat: ChatState | undefined, persona?: Persona | null): Set<string> {
+  const ids = chat?.server?.completedQIds ?? persona?.completedQIds;
+  return new Set(Array.isArray(ids) ? ids.filter((x): x is string => typeof x === "string") : []);
+}
 
 // ─── Tree flattening ─────────────────────────────────────────────────────────
 
@@ -198,7 +207,9 @@ function FieldValueInput({
   }
   if (field.value_kind === "date") {
     let displayValue = value;
-    if (value) {
+    // YYYY-MM-DD is already what the input wants; Date.parse would read it as UTC
+    // and the local getters below would show the previous day west of UTC.
+    if (value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
       const parsed = Date.parse(value);
       if (!isNaN(parsed)) {
         const date = new Date(parsed);
@@ -266,8 +277,8 @@ export default function PropertyTestLab({
     [activeChat, activePersona],
   );
   const liveTrace = useMemo(
-    () => walkWithAnswers(questions, fields, variables, liveAnswers),
-    [questions, fields, variables, liveAnswers],
+    () => walkWithAnswers(questions, fields, variables, liveAnswers, completedSet(activeChat, activePersona)),
+    [questions, fields, variables, liveAnswers, activeChat, activePersona],
   );
   // The tree highlight should only kick in once the user has actually started
   // something — either pre-filled answers on the persona or started a chat.
@@ -336,6 +347,7 @@ export default function PropertyTestLab({
             (typeof data.scenario === "string" && data.scenario.trim()) ||
             "Temporary state targeting this point in the flow.",
           answers: (data.answers as Record<string, string>) ?? {},
+          completedQIds: Array.isArray(data.completedQIds) ? (data.completedQIds as string[]) : undefined,
           source: "jump",
           ephemeral: true,
         };
@@ -431,8 +443,11 @@ export default function PropertyTestLab({
       variables,
       aiInstructions,
       answers: state.answers,
+      state: state.server,
       messages: apiMessages,
       propertyId,
+      // Chat against the saved draft being edited here, not the published snapshot.
+      preview: true,
       skipExtraction,
       // No sessionId — chat stays in-memory and is NOT persisted to applicants.
     }),
@@ -445,7 +460,7 @@ export default function PropertyTestLab({
       state: ChatState,
       apiMessages: { role: "user" | "assistant"; content: string }[],
       skipExtraction?: boolean,
-    ): Promise<{ reply: string; extracted: Extraction[]; sessionStatus: string } | { error: string }> => {
+    ): Promise<{ reply: string; extracted: Extraction[]; sessionStatus: string; server?: Record<string, unknown> } | { error: string }> => {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -464,6 +479,7 @@ export default function PropertyTestLab({
         reply: typeof data.reply === "string" ? data.reply : "",
         extracted,
         sessionStatus: typeof data.sessionStatus === "string" ? data.sessionStatus : "in_progress",
+        server: data.state && typeof data.state === "object" ? data.state : undefined,
       };
     },
     [buildChatPayload],
@@ -493,6 +509,8 @@ export default function PropertyTestLab({
         answers: { ...persona.answers },
         sessionStatus: "in_progress",
         greeted: false,
+        // Seed the chat route's in-memory state so it skips recapture questions the jump passed.
+        server: persona.completedQIds?.length ? { completedQIds: persona.completedQIds } : undefined,
       };
       // Use a synthetic prompt so the AI produces the next-question greeting.
       const greetPrompt = persona.answers && Object.keys(persona.answers).length > 0
@@ -525,6 +543,7 @@ export default function PropertyTestLab({
           messages: [assistantMsg],
           answers: nextAnswers,
           sessionStatus: result.sessionStatus as ChatState["sessionStatus"],
+          server: result.server,
           greeted: true,
         },
       }));
@@ -604,6 +623,7 @@ export default function PropertyTestLab({
             messages: [...cur.messages, assistantMsg],
             answers: nextAnswers,
             sessionStatus: result.sessionStatus as ChatState["sessionStatus"],
+          server: result.server,
             error: undefined,
           },
         };
@@ -628,6 +648,7 @@ export default function PropertyTestLab({
           answers: { ...persona.answers },
           sessionStatus: "in_progress" as const,
           greeted: false,
+          server: persona.completedQIds?.length ? { completedQIds: persona.completedQIds } : undefined,
         };
         const next = { ...cur.answers };
         if (value === "") delete next[fid];
@@ -636,6 +657,28 @@ export default function PropertyTestLab({
       });
     },
     [],
+  );
+
+  const recaptureQuestions = useMemo(
+    () => treeItems
+      .filter((t) => t.question.recapture)
+      .map((t) => ({ ...t.question, text: interpolateVars(t.question.text, variables) })),
+    [treeItems, variables],
+  );
+
+  /** Mark a recapture question as already re-asked — on the live chat if one is running, else on the persona. */
+  const setPersonaCompleted = useCallback(
+    (persona: Persona, qid: string, done: boolean) => {
+      const toggle = (ids: string[]) => (done ? [...new Set([...ids, qid])] : ids.filter((x) => x !== qid));
+      const chat = chats[persona.id];
+      if (chat?.greeted) {
+        const next = toggle([...completedSet(chat, persona)]);
+        setChats((prev) => ({ ...prev, [persona.id]: { ...chat, server: { ...chat.server, completedQIds: next } } }));
+      } else {
+        updatePersona(persona.id, { completedQIds: toggle(persona.completedQIds ?? []) });
+      }
+    },
+    [chats, updatePersona],
   );
 
   const canAct = fields.length > 0 && questions.length > 0;
@@ -707,7 +750,7 @@ export default function PropertyTestLab({
                 {personas.filter((p) => !p.ephemeral).map((p) => {
                   const chatState = chats[p.id];
                   const status = chatState?.sessionStatus;
-                  const trace = walkWithAnswers(questions, fields, variables, chatState?.answers ?? p.answers);
+                  const trace = walkWithAnswers(questions, fields, variables, chatState?.answers ?? p.answers, completedSet(chatState, p));
                   const isActive = activeId === p.id;
                   return (
                     <li key={p.id}>
@@ -741,7 +784,7 @@ export default function PropertyTestLab({
           {personas.some((p) => p.ephemeral) && (() => {
             const ephemeral = personas.find((p) => p.ephemeral)!;
             const chatState = chats[ephemeral.id];
-            const trace = walkWithAnswers(questions, fields, variables, chatState?.answers ?? ephemeral.answers);
+            const trace = walkWithAnswers(questions, fields, variables, chatState?.answers ?? ephemeral.answers, completedSet(chatState, ephemeral));
             const isActive = activeId === ephemeral.id;
             return (
               <button
@@ -801,6 +844,9 @@ export default function PropertyTestLab({
                 <AnswersGrid
                   fields={fields}
                   answers={liveAnswers}
+                  recaptureQuestions={recaptureQuestions}
+                  completedQIds={completedSet(activeChat, activePersona)}
+                  onToggleCompleted={(qid, done) => setPersonaCompleted(activePersona, qid, done)}
                   chatActive={!!activeChat?.greeted}
                   open={answersOpen}
                   onToggle={() => setAnswersOpen((o) => !o)}
@@ -1058,6 +1104,9 @@ function ChatRegion({
 function AnswersGrid({
   fields,
   answers,
+  recaptureQuestions,
+  completedQIds,
+  onToggleCompleted,
   chatActive,
   open,
   onToggle,
@@ -1065,6 +1114,9 @@ function AnswersGrid({
 }: {
   fields: LandlordField[];
   answers: Record<string, string>;
+  recaptureQuestions: Question[];
+  completedQIds: Set<string>;
+  onToggleCompleted: (qid: string, done: boolean) => void;
   chatActive: boolean;
   open: boolean;
   onToggle: () => void;
@@ -1128,6 +1180,35 @@ function AnswersGrid({
                 );
               })}
             </ul>
+          )}
+          {recaptureQuestions.length > 0 && (
+            <div className="mt-3 border-t border-foreground/8 pt-3">
+              <p className="text-[11px] font-medium text-foreground/70">Re-asked questions</p>
+              <p className="mb-1.5 text-[10px] leading-snug text-foreground/45">
+                These re-ask a field collected earlier. Tick one to treat the current value as the re-asked answer; unticked, the chat asks it.
+              </p>
+              <ul className="space-y-1.5">
+                {recaptureQuestions.map((q) => {
+                  const labels = q.fieldIds.map((fid) => fields.find((f) => f.id === fid)?.label ?? fid).join(", ");
+                  return (
+                    <li key={q.id}>
+                      <label className="flex items-start gap-2 text-[11px] text-foreground/70">
+                        <input
+                          type="checkbox"
+                          className="mt-0.5"
+                          checked={completedQIds.has(q.id)}
+                          onChange={(e) => onToggleCompleted(q.id, e.target.checked)}
+                        />
+                        <span className="min-w-0">
+                          <span className="line-clamp-2" title={q.text}>{q.text}</span>
+                          <span className="text-[10px] text-foreground/45">Already re-asked · {labels}</span>
+                        </span>
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           )}
           <button
             type="button"
@@ -1219,8 +1300,8 @@ function JumpFailureBanner({
           </h4>
           <p className="mt-0.5 text-xs text-red-800/85">
             {hasWalkerOnlyFailure
-              ? "The values the model produced passed the constraint check we built, but the deterministic walker still routes somewhere else. That usually means our constraint chain is missing something the walker enforces. Open Diagnostics for the raw trace."
-              : "The model tried twice. These specific values still don't satisfy the path's constraints, so we're not starting the chat. Adjust your question rules (or pick a different target) and try again."}
+              ? "The solver's values passed the constraint check we built, but the deterministic walker still routes somewhere else. That usually means our constraint chain is missing something the walker enforces. Open Diagnostics for the raw trace."
+              : "Your question rules contradict each other on this path, so no answers can reach it. Adjust the conflicting rules below (or pick a different target) and try again."}
           </p>
         </div>
         <button
@@ -1349,7 +1430,7 @@ function JumpDiagnosticsPanel({ diagnostics }: { diagnostics: JumpDiagnostics })
         </ol>
       </DiagSection>
 
-      <DiagSection title={`Model attempts (${attempts.length})`}>
+      <DiagSection title={`Solver attempts (${attempts.length})`}>
         <ol className="space-y-1.5">
           {attempts.map((a, i) => (
             <li key={i} className="rounded border border-red-200 bg-white/70 px-2 py-1.5">

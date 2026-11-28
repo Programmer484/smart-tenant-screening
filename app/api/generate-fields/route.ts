@@ -3,7 +3,7 @@ import type { LandlordField } from "@/lib/landlord-field";
 import { FIELD_GENERATION_PROMPT } from "@/lib/landlord-field";
 import { type Question, QUESTION_GENERATION_PROMPT } from "@/lib/question";
 import type { PropertyVariable } from "@/lib/property";
-import { ClaudeApiError, MODEL } from "@/lib/anthropic";
+import { ClaudeApiError, MODEL, type SystemBlock } from "@/lib/anthropic";
 import { RULE_GENERATION_PROMPT, OPERATORS_BY_KIND } from "@/lib/landlord-rule";
 import {
   type ProposalState,
@@ -52,11 +52,11 @@ function renderQuestions(questions: Question[]): string {
 /**
  * Scoped system prompt for op-based field/question generation. Same op
  * vocabulary as the property generator, but limited guidance (no links / AI
- * settings). Stable instructions first, volatile state last. Exported so the
- * dev test page can preview the exact prompt the model receives.
+ * settings). Stable instructions first (cached block), volatile state last
+ * (separate uncached block).
  */
-export function buildSystemPrompt(state: ProposalState, maxFieldsPerQuestion: number): string {
-  let prompt = `You are a rental application assistant. Given a landlord's prompt, generate the data FIELDS needed and the interview QUESTIONS to collect them, by emitting a list of operations.
+export function buildSystemBlocks(state: ProposalState, maxFieldsPerQuestion: number): SystemBlock[] {
+  const stable = `You are a rental application assistant. Given a landlord's prompt, generate the data FIELDS needed and the interview QUESTIONS to collect them, by emitting a list of operations.
 
 IMPORTANT:
 - Create fields (the data schema) and questions (the interview flow) via operations.
@@ -72,9 +72,10 @@ ${RULE_GENERATION_PROMPT}
 
 ${OP_VOCABULARY_PROMPT}
 
-EXISTING STATE:
 `;
 
+  let prompt = `EXISTING STATE:
+`;
   if (state.fields.length > 0) prompt += `\nEXISTING FIELDS (do NOT duplicate):\n${renderFields(state.fields)}\n`;
   if (state.questions.length > 0) prompt += `\nEXISTING QUESTIONS (reference by exact id to update/delete):\n${renderQuestions(state.questions)}\n`;
   if (state.variables.length > 0) {
@@ -83,7 +84,15 @@ EXISTING STATE:
       .join("\n")}\n`;
   }
 
-  return prompt;
+  return [
+    { type: "text", text: stable, cache_control: { type: "ephemeral" } },
+    { type: "text", text: prompt },
+  ];
+}
+
+/** Flat-string view of {@link buildSystemBlocks}, for the dev test page's prompt preview. */
+export function buildSystemPrompt(state: ProposalState, maxFieldsPerQuestion: number): string {
+  return buildSystemBlocks(state, maxFieldsPerQuestion).map((b) => b.text).join("");
 }
 
 export type GenerateFieldsResponse =
@@ -153,7 +162,7 @@ export async function POST(req: Request) {
     log("maxFieldsPerQuestion", maxFieldsPerQuestion);
 
     const baseState = stateFromInput({ existingFields, existingQuestions, variables });
-    const system = buildSystemPrompt(baseState, maxFieldsPerQuestion);
+    const system = buildSystemBlocks(baseState, maxFieldsPerQuestion);
     const userPrompt = `${description}
 
 Call the ${OPERATIONS_TOOL_NAME} tool with the operations needed to create the fields and questions.`;

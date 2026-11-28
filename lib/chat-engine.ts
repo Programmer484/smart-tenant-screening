@@ -92,6 +92,18 @@ export function walkTree(
   const sorted = [...qs].sort((a, b) => a.sort_order - b.sort_order);
 
   for (const q of sorted) {
+    // Recapture questions are treated as unanswered until explicitly completed,
+    // even if their fields were filled by an earlier question.
+    const allFilled = (q.recapture && !completedQIds.has(q.id))
+      ? false
+      : q.fieldIds.every((fid) => answers[fid] !== undefined);
+
+    // A question's branches run only once it is answered. Math conditions read
+    // missing fields as 0, so evaluating early could reject before asking.
+    if (!allFilled) {
+      return { nextQuestion: q, branchOutcome: null };
+    }
+
     const matchingBranch = q.branches.find((b) =>
       evalBranchCondition(b.condition, fields, answers, variables),
     );
@@ -102,16 +114,6 @@ export function walkTree(
     if (outcome === "followups" && matchingBranch?.subQuestions.length) {
       const sub = walkTree(matchingBranch.subQuestions, fields, answers, variables, completedQIds);
       if (sub.nextQuestion || sub.branchOutcome) return sub;
-    }
-
-    // Recapture questions are treated as unanswered until explicitly completed,
-    // even if their fields were filled by an earlier question.
-    const allFilled = (q.recapture && !completedQIds.has(q.id))
-      ? false
-      : q.fieldIds.every((fid) => answers[fid] !== undefined);
-
-    if (!allFilled) {
-      return { nextQuestion: q, branchOutcome: null };
     }
   }
 
@@ -253,6 +255,10 @@ function nextInstructionFor(
   answers: Record<string, string>,
   variables: PropertyVariable[],
 ): string {
+  // Rejection wins over a pending question (off-topic rejects still have one).
+  if (branchOutcome === "reject") {
+    return "The application is REJECTED. Do NOT ask any more questions. Deliver the rejection described below concisely: 1–2 short sentences stating the reason, no extra advice or pleasantries.";
+  }
   if (nextQuestion) {
     const missingFieldIds = nextQuestion.fieldIds.filter((fid) => answers[fid] === undefined);
     const partiallyAnswered = nextQuestion.fieldIds.some((fid) => answers[fid] !== undefined);
@@ -273,9 +279,6 @@ function nextInstructionFor(
       })
       .join(", ");
     return `NEXT QUESTION: Ask exactly this: "${interpolateVars(nextQuestion.text, variables)}". This question collects fields: [${fieldDetails}].`;
-  }
-  if (branchOutcome === "reject") {
-    return "Do not ask any more questions. A rejection message follows below.";
   }
   return "All screening questions have been collected. Do not ask any more questions. Thank the applicant and let them know their application is complete and will be reviewed.";
 }
@@ -328,11 +331,14 @@ export function buildTurnContext(
 
   const nextInstruction = nextInstructionFor(fields, nextQuestion, branchOutcome, answers, variables);
 
-  const parts = [
-    `FIELD STATUS (${answeredFields.length}/${fields.length} collected):\n${fieldStatus}`,
-    `QUESTION PROGRESS:\n${questionStatus}`,
-    `NEXT ACTION:\n${nextInstruction}`,
-  ];
+  // On reject, omit progress: a "❌ pending" question pulls the model into asking it.
+  const parts = branchOutcome === "reject"
+    ? [`NEXT ACTION:\n${nextInstruction}`]
+    : [
+        `FIELD STATUS (${answeredFields.length}/${fields.length} collected):\n${fieldStatus}`,
+        `QUESTION PROGRESS:\n${questionStatus}`,
+        `NEXT ACTION:\n${nextInstruction}`,
+      ];
 
   if (opts.invalidExtractions?.length) {
     const lines = opts.invalidExtractions

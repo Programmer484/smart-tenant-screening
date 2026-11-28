@@ -2,83 +2,20 @@ import { NextResponse } from "next/server";
 import type { LandlordField } from "@/lib/landlord-field";
 import type { Question, Branch } from "@/lib/question";
 import type { PropertyVariable } from "@/lib/property";
-import { callClaude, ClaudeApiError, SONNET_MODEL } from "@/lib/anthropic";
 import { createClient } from "@/lib/supabase/server";
-import { recordAnthropicUsage } from "@/lib/usage-recorder";
 import { resolveExpression, evalBranchCondition } from "@/lib/rule-engine";
 import { walkWithAnswers, type WalkTrace } from "@/lib/testing/treeWalker";
+import {
+  solveConstraints,
+  type Constraint,
+  type FieldFailure,
+} from "@/lib/testing/constraint-solver";
+
+export type { FieldFailure };
 
 type PathStep = { questionId: string; branchId?: string };
 
-// ─── Tools ───────────────────────────────────────────────────────────────────
-
-const FULL_TOOL = {
-  name: "test_state",
-  description:
-    "Return the minimal answers map that routes the deterministic walker to the requested target.",
-  input_schema: {
-    type: "object" as const,
-    properties: {
-      scenario: {
-        type: "string",
-        description: "One-sentence summary of the persona this state implies.",
-      },
-      answers: {
-        type: "object",
-        description:
-          "Field-id → answer-string map. Booleans 'true'/'false', dates YYYY-MM-DD, numbers numeric strings, enums must match an option exactly.",
-        additionalProperties: { type: "string" },
-      },
-    },
-    required: ["scenario", "answers"],
-  },
-};
-
-const PATCH_TOOL = {
-  name: "fix_fields",
-  description:
-    "Return revised values for ONLY the fields that failed validation in the previous attempt. Other fields are kept as-is.",
-  input_schema: {
-    type: "object" as const,
-    properties: {
-      answers: {
-        type: "object",
-        description:
-          "Field-id → revised-answer-string map. Include ONLY the field IDs listed as failing. Booleans 'true'/'false', dates YYYY-MM-DD, numbers numeric strings, enums exact option spelling.",
-        additionalProperties: { type: "string" },
-      },
-    },
-    required: ["answers"],
-  },
-};
-
 // ─── Constraint collection ──────────────────────────────────────────────────
-
-type Constraint = {
-  questionId: string;
-  questionText: string;
-  /** Branches that must not match at this question (otherwise the walker would route off the target path). */
-  avoid: Array<{
-    branchId: string;
-    fieldId: string;
-    operator: string;
-    value: string;
-    outcome: string;
-  }>;
-  /** When the path takes a specific branch here, that branch's condition must match. */
-  satisfy?: {
-    branchId: string;
-    fieldId: string;
-    operator: string;
-    value: string;
-  };
-  /** Fields this question collects. */
-  requiredFieldIds: string[];
-  /** True for the target step (last constraint). */
-  isTarget: boolean;
-  /** True if the target step also requires a satisfy (path ends on a branch). */
-  targetTakesBranch: boolean;
-};
 
 function resolveBranchValue(
   branch: Branch,
@@ -95,10 +32,13 @@ function collectPathConstraints(
   path: PathStep[],
   variables: PropertyVariable[],
   fields: LandlordField[],
-): { constraints: Constraint[]; targetText: string | null } {
+): { constraints: Constraint[]; targetText: string | null; targetRecapture: boolean; passedRecapture: string[] } {
   const constraints: Constraint[] = [];
   let list = questions;
   let targetText: string | null = null;
+  let targetRecapture = false;
+  // Recapture questions the jump walks past: the chat must treat them as already asked.
+  const passedRecapture: string[] = [];
 
   for (let i = 0; i < path.length; i++) {
     const step = path[i];
@@ -107,11 +47,18 @@ function collectPathConstraints(
 
     for (const q of sortedAtLevel) {
       if (q.id === step.questionId) {
-        if (isTargetStep) targetText = q.text;
+        if (isTargetStep) {
+          targetText = q.text;
+          targetRecapture = !!q.recapture;
+        } else if (q.recapture) {
+          passedRecapture.push(q.id);
+        }
         const avoid: Constraint["avoid"] = [];
         let satisfy: Constraint["satisfy"];
 
-        for (const b of q.branches) {
+        // Branches are first-match: only those before the chosen one must not match.
+        // A target the walker should pause at is unanswered, so its branches never run.
+        for (const b of isTargetStep && !step.branchId ? [] : q.branches) {
           if (b.id === step.branchId) {
             satisfy = {
               branchId: b.id,
@@ -119,6 +66,7 @@ function collectPathConstraints(
               operator: b.condition.operator,
               value: resolveBranchValue(b, variables, fields),
             };
+            break;
           } else {
             avoid.push({
               branchId: b.id,
@@ -135,7 +83,8 @@ function collectPathConstraints(
           questionText: q.text,
           avoid,
           satisfy,
-          requiredFieldIds: q.fieldIds,
+          // A recapture target pauses even with its (shared) fields filled, so they needn't be unset.
+          requiredFieldIds: isTargetStep && !step.branchId && q.recapture ? [] : q.fieldIds,
           isTarget: isTargetStep,
           targetTakesBranch: isTargetStep && !!step.branchId,
         });
@@ -166,6 +115,7 @@ function collectPathConstraints(
           value: resolveBranchValue(b, variables, fields),
           outcome: b.outcome,
         }));
+      if (q.recapture) passedRecapture.push(q.id);
       constraints.push({
         questionId: q.id,
         questionText: q.text,
@@ -177,19 +127,10 @@ function collectPathConstraints(
     }
   }
 
-  return { constraints, targetText };
+  return { constraints, targetText, targetRecapture, passedRecapture };
 }
 
 // ─── Validation ─────────────────────────────────────────────────────────────
-
-export type FieldFailure = {
-  fieldId: string;
-  fieldLabel: string;
-  attempted: string | null;
-  requirement: string;
-  reason: "wrong_value" | "missing" | "should_be_unset";
-  questionText: string;
-};
 
 function describeOp(op: string): string {
   switch (op) {
@@ -298,9 +239,12 @@ function checkWalker(
   variables: PropertyVariable[],
   path: PathStep[],
   answers: Record<string, string>,
+  targetRecapture = false,
+  completedQIds: string[] = [],
 ): FieldFailure[] {
   // Final cross-check: actually walk and ensure we land at the target.
-  const trace = walkWithAnswers(questions, fields, variables, answers);
+  // Recapture questions on the way count as asked; the target (if recapture) does not.
+  const trace = walkWithAnswers(questions, fields, variables, answers, new Set(completedQIds));
   const last = path[path.length - 1];
 
   if (last.branchId) {
@@ -309,6 +253,11 @@ function checkWalker(
       trace.terminal.questionId === last.questionId &&
       trace.terminal.branchId === last.branchId
     ) {
+      return [];
+    }
+    // The chat always asks a recapture question before its branches run, so a jump to
+    // one of its reject branches lands paused there with a value that will trigger it.
+    if (targetRecapture && trace.terminal.kind === "pending" && trace.terminal.questionId === last.questionId) {
       return [];
     }
   } else {
@@ -337,122 +286,12 @@ function checkWalker(
   ];
 }
 
-// ─── Prompt building ─────────────────────────────────────────────────────────
-
-function fieldSummaryLine(fields: LandlordField[], fid: string): string {
-  const f = fields.find((x) => x.id === fid);
-  if (!f) return `  - ${fid} (unknown field)`;
-  let line = `  - ${fid} (${f.value_kind})`;
-  if (f.label) line += ` — "${f.label}"`;
-  if (f.options?.length) line += ` options: [${f.options.join(", ")}]`;
-  return line;
-}
-
-function buildInitialPrompt(
-  targetText: string | null,
-  constraints: Constraint[],
-  referencedFieldIds: string[],
-  fields: LandlordField[],
-): string {
-  const constraintBlock = constraints
-    .map((c, idx) => {
-      const lines: string[] = [];
-      lines.push(`Step ${idx + 1}: question "${c.questionText}" (${c.questionId})`);
-      if (c.isTarget) lines.push("  (this is the TARGET step)");
-      if (c.isTarget && !c.targetTakesBranch) {
-        lines.push(`  PROVIDE VALUES for fields BEFORE this step only. Do NOT set: [${c.requiredFieldIds.join(", ") || "(none)"}] — walker must pause here.`);
-      } else {
-        lines.push(`  Required fields to set: [${c.requiredFieldIds.join(", ") || "(none)"}]`);
-      }
-      if (c.satisfy) {
-        lines.push(`  MUST satisfy: ${c.satisfy.fieldId} ${c.satisfy.operator} ${c.satisfy.value}`);
-      }
-      for (const a of c.avoid) {
-        const consequence =
-          a.outcome === "reject"
-            ? "would reject the applicant here"
-            : a.outcome === "followups"
-              ? "would divert into a sub-question tree, never reaching the target"
-              : `would route → ${a.outcome}`;
-        lines.push(`  MUST NOT match: ${a.fieldId} ${a.operator} ${a.value}  (${consequence})`);
-      }
-      return lines.join("\n");
-    })
-    .join("\n\n");
-
-  const fieldsBlock = referencedFieldIds.map((fid) => fieldSummaryLine(fields, fid)).join("\n");
-
-  const lastConstraint = constraints[constraints.length - 1];
-  const goal = lastConstraint?.targetTakesBranch
-    ? `Walker must REJECT at "${lastConstraint.questionText}" via the satisfied branch.`
-    : `Walker must PAUSE awaiting answers at "${targetText ?? lastConstraint?.questionText}".`;
-
-  return `You produce a minimal applicant state that routes a deterministic question-tree walker to a specific node.
-
-GOAL: ${goal}
-
-CONSTRAINTS (in walker order):
-${constraintBlock}
-
-RELEVANT FIELDS:
-${fieldsBlock}
-
-RULES:
-- Return values ONLY for fields above. Do not invent field IDs.
-- Every "MUST satisfy" condition must be TRUE given your values; every "MUST NOT match" condition must be FALSE.
-- For PAUSE goal: do NOT set the target step's required fields.
-- For REJECT goal: DO set the target step's required field that satisfies the reject branch's condition.
-- Values must match each field's value_kind: booleans "true"/"false", dates YYYY-MM-DD, numbers numeric strings, enums exact option spelling.
-- Be realistic, not adversarial.
-
-Respond via the test_state tool only.`;
-}
-
-function buildRetryPrompt(
-  failures: FieldFailure[],
-  previousAnswers: Record<string, string>,
-  fields: LandlordField[],
-): string {
-  const failBlock = failures
-    .map((f) => {
-      const attempted = f.attempted === null
-        ? "(not set)"
-        : `"${f.attempted}"`;
-      return `  - ${f.fieldId} (${lookupLabel(fields, f.fieldId)}): you set it to ${attempted}, but it ${f.requirement}.`;
-    })
-    .join("\n");
-
-  const failingIds = new Set(failures.map((f) => f.fieldId).filter((id) => id !== "(walker)"));
-  const failingIdList = [...failingIds].join(", ") || "(see above)";
-  const failingFieldsBlock = [...failingIds]
-    .map((fid) => fieldSummaryLine(fields, fid))
-    .join("\n");
-
-  return `Your previous attempt did not satisfy these constraints:
-
-${failBlock}
-
-Your previous full answers map was:
-${JSON.stringify(previousAnswers, null, 2)}
-
-Return REVISED values via the fix_fields tool, ONLY for these field IDs: ${failingIdList}
-
-Fields needing fixing:
-${failingFieldsBlock}
-
-Rules:
-- Output ONLY the failing field IDs. Other fields keep their previous values automatically.
-- For "must NOT be set" failures, omit that field from your output (we will remove it).
-- For "must be …" failures, output a value that satisfies the requirement and matches the field's value_kind.
-- Pick realistic values — do not just flip booleans without considering the persona.`;
-}
-
 // ─── Handler ─────────────────────────────────────────────────────────────────
 
 export type JumpDiagnostics = {
   /** Question IDs in the order the deterministic walker would inspect them. */
   walkOrder: string[];
-  /** The compiled constraint chain we handed the model. */
+  /** The compiled constraint chain handed to the solver. */
   constraints: Array<{
     questionId: string;
     questionText: string;
@@ -461,9 +300,9 @@ export type JumpDiagnostics = {
     satisfy: { fieldId: string; operator: string; value: string } | null;
     avoid: Array<{ fieldId: string; operator: string; value: string; outcome: string }>;
   }>;
-  /** What the model produced on each attempt (post-normalization). */
+  /** What the solver produced (always a single attempt). */
   attempts: Array<{
-    label: "initial" | "retry";
+    label: "solver";
     answers: Record<string, string>;
     failuresAfter: FieldFailure[];
   }>;
@@ -472,7 +311,7 @@ export type JumpDiagnostics = {
 };
 
 export type JumpResponse =
-  | { ok: true; scenario: string; answers: Record<string, string> }
+  | { ok: true; scenario: string; answers: Record<string, string>; completedQIds: string[] }
   | {
       ok: false;
       failures: FieldFailure[];
@@ -488,11 +327,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const key = process.env.CLAUDE_API_KEY;
-  if (!key) {
-    return NextResponse.json({ error: "CLAUDE_API_KEY is not set" }, { status: 500 });
-  }
-
   let body: unknown;
   try {
     body = await req.json();
@@ -501,7 +335,6 @@ export async function POST(req: Request) {
   }
 
   const rec = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
-  const propertyId = typeof rec.propertyId === "string" ? rec.propertyId : null;
   const fields = Array.isArray(rec.fields) ? (rec.fields as LandlordField[]) : [];
   const questions = Array.isArray(rec.questions)
     ? (rec.questions as Question[]).map((q) => ({ ...q, branches: q.branches ?? [] }))
@@ -522,248 +355,65 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Property has no fields/questions" }, { status: 422 });
   }
 
-  const { constraints, targetText } = collectPathConstraints(questions, path, variables, fields);
+  const result = solveJump(fields, questions, variables, path);
+  return "error" in result ? NextResponse.json(result, { status: 422 }) : NextResponse.json(result);
+}
+
+/** Answers that walk the flow to `path`'s target, or why none exist. Pure, so scripts can fuzz it. */
+export function solveJump(
+  fields: LandlordField[],
+  questions: Question[],
+  variables: PropertyVariable[],
+  path: PathStep[],
+): JumpResponse | { error: string } {
+  const { constraints, targetText, targetRecapture, passedRecapture } = collectPathConstraints(questions, path, variables, fields);
 
   if (constraints.length === 0) {
-    return NextResponse.json(
-      { error: "Could not resolve path against the current question tree." },
-      { status: 422 },
-    );
+    return { error: "Could not resolve path against the current question tree." };
   }
 
-  const knownFieldIds = new Set(fields.map((f) => f.id));
-  const referencedFieldIds = (() => {
-    const ids = new Set<string>();
-    for (const c of constraints) {
-      for (const fid of c.requiredFieldIds) ids.add(fid);
-      if (c.satisfy) ids.add(c.satisfy.fieldId);
-      for (const a of c.avoid) ids.add(a.fieldId);
-    }
-    return [...ids];
-  })();
+  const target = targetText ?? path[path.length - 1].questionId;
+  const scenario = path[path.length - 1].branchId
+    ? `Test applicant — rejected at "${target}".`
+    : `Test applicant — paused at "${target}".`;
 
-  // Diagnostics accumulator — populated as we go so any failure exit can attach it.
-  const constraintsForDiag: JumpDiagnostics["constraints"] = constraints.map((c) => ({
-    questionId: c.questionId,
-    questionText: c.questionText,
-    isTarget: c.isTarget,
-    requiredFieldIds: c.requiredFieldIds,
-    satisfy: c.satisfy
-      ? { fieldId: c.satisfy.fieldId, operator: c.satisfy.operator, value: c.satisfy.value }
-      : null,
-    avoid: c.avoid.map((a) => ({
-      fieldId: a.fieldId,
-      operator: a.operator,
-      value: a.value,
-      outcome: a.outcome,
-    })),
-  }));
-  const attempts: JumpDiagnostics["attempts"] = [];
-
-  const buildDiagnostics = (finalAnswers: Record<string, string>): JumpDiagnostics => ({
-    walkOrder: constraints.map((c) => c.questionId),
-    constraints: constraintsForDiag,
-    attempts,
-    walker: walkWithAnswers(questions, fields, variables, finalAnswers),
-  });
-
-  // ── Trivial case: empty answers already satisfy the path. ───────────────
-  // Most commonly: the target is the first question, so there's nothing to
-  // pre-answer — the chat should just start there.
-  {
-    const emptyFailures = checkConstraints(constraints, {}, fields);
-    const trivial =
-      emptyFailures.length === 0 &&
-      checkWalker(questions, fields, variables, path, {}).length === 0;
-    if (trivial) {
-      return NextResponse.json({
-        ok: true,
-        scenario: `Fresh applicant — paused at "${targetText ?? path[path.length - 1].questionId}".`,
-        answers: {},
-      } satisfies JumpResponse);
-    }
-  }
-
-  // ── Attempt 1: full generation ───────────────────────────────────────────
-  const initialSystem = buildInitialPrompt(targetText, constraints, referencedFieldIds, fields);
-
-  let attempt1Response;
-  try {
-    attempt1Response = await callClaude(key, {
-      model: SONNET_MODEL,
-      system: initialSystem,
-      messages: [{ role: "user", content: "Produce the state now." }],
-      tools: [FULL_TOOL],
-      tool_choice: { type: "tool", name: "test_state" },
-      max_tokens: 1024,
-    });
-  } catch (err) {
-    if (err instanceof ClaudeApiError) {
-      return NextResponse.json({ error: err.message }, { status: err.status });
-    }
-    throw err;
-  }
-
-  if (attempt1Response.usage) {
-    void recordAnthropicUsage({
-      userId: user.id,
-      propertyId,
-      source: "landlord_chat",
-      model: SONNET_MODEL,
-      usage: attempt1Response.usage,
-      metadata: { feature: "test_lab", phase: "jump_state", attempt: 0 },
-    });
-  }
-
-  const attempt1Block = attempt1Response.content?.find((b) => b.type === "tool_use");
-  const attempt1Input =
-    (attempt1Block && attempt1Block.type === "tool_use" ? attempt1Block.input : undefined) as
-      | { scenario?: string; answers?: Record<string, unknown> }
-      | undefined;
-
-  const scenario = typeof attempt1Input?.scenario === "string" ? attempt1Input.scenario.trim() : "";
-
-  const answers: Record<string, string> = {};
-  if (attempt1Input?.answers && typeof attempt1Input.answers === "object") {
-    for (const [fid, value] of Object.entries(attempt1Input.answers)) {
-      if (!knownFieldIds.has(fid)) continue;
-      if (value === null || value === undefined) continue;
-      const stringValue = String(value).trim();
-      if (stringValue === "") continue;
-      answers[fid] = stringValue;
-    }
-  }
-
-  if (Object.keys(answers).length === 0 && referencedFieldIds.length > 0) {
-    // Edge case: AI returned an empty map. Treat every required field as missing.
-    const emptyFailures: FieldFailure[] = referencedFieldIds.map((fid) => ({
-      fieldId: fid,
-      fieldLabel: lookupLabel(fields, fid),
-      attempted: null,
-      requirement: "field not provided by the AI",
-      reason: "missing" as const,
-      questionText: "(initial generation)",
-    }));
-    attempts.push({ label: "initial", answers: {}, failuresAfter: emptyFailures });
-    return NextResponse.json({
-      ok: false,
-      scenario,
-      lastAnswers: {},
-      failures: emptyFailures,
-      diagnostics: buildDiagnostics({}),
-    } satisfies JumpResponse);
-  }
-
-  // Check constraint failures.
-  let failures = checkConstraints(constraints, answers, fields);
-
-  // If the constraints pass, also run the walker cross-check.
+  // Solve, then assert: an unsat proof comes back as failures directly; a
+  // solved map must still pass the constraint check and the real walker.
+  // A walker mismatch here means the constraint compiler above is wrong.
+  const { answers, failures: unsat } = solveConstraints(constraints, fields);
+  let failures = unsat.length > 0 ? unsat : checkConstraints(constraints, answers, fields);
   if (failures.length === 0) {
-    failures = checkWalker(questions, fields, variables, path, answers);
+    failures = checkWalker(questions, fields, variables, path, answers, targetRecapture, passedRecapture);
   }
-  attempts.push({ label: "initial", answers: { ...answers }, failuresAfter: failures });
 
   if (failures.length === 0) {
-    return NextResponse.json({ ok: true, scenario, answers } satisfies JumpResponse);
+    return { ok: true, scenario, answers, completedQIds: passedRecapture };
   }
 
-  // ── Attempt 2: targeted retry on failing fields only ─────────────────────
-  // For "should_be_unset" failures, just remove those fields locally — no need
-  // to ask the AI to do this.
-  const removedKeys = new Set<string>();
-  for (const f of failures) {
-    if (f.reason === "should_be_unset") {
-      delete answers[f.fieldId];
-      removedKeys.add(f.fieldId);
-    }
-  }
-  // Re-check after local removal.
-  let remainingFailures = checkConstraints(constraints, answers, fields);
-  if (remainingFailures.length === 0) {
-    remainingFailures = checkWalker(questions, fields, variables, path, answers);
-  }
-  if (remainingFailures.length === 0) {
-    return NextResponse.json({ ok: true, scenario, answers } satisfies JumpResponse);
-  }
-
-  const fixableFailures = remainingFailures.filter((f) => f.fieldId !== "(walker)");
-  if (fixableFailures.length === 0) {
-    // Only walker-level failure with no specific field — can't retry meaningfully.
-    return NextResponse.json({
-      ok: false,
-      scenario,
-      lastAnswers: answers,
-      failures: remainingFailures,
-      diagnostics: buildDiagnostics(answers),
-    } satisfies JumpResponse);
-  }
-
-  const retrySystem = buildRetryPrompt(fixableFailures, answers, fields);
-
-  let attempt2Response;
-  try {
-    attempt2Response = await callClaude(key, {
-      model: SONNET_MODEL,
-      system: retrySystem,
-      messages: [{ role: "user", content: "Provide revised values for the failing fields now." }],
-      tools: [PATCH_TOOL],
-      tool_choice: { type: "tool", name: "fix_fields" },
-      max_tokens: 512,
-    });
-  } catch (err) {
-    if (err instanceof ClaudeApiError) {
-      return NextResponse.json({ error: err.message }, { status: err.status });
-    }
-    throw err;
-  }
-
-  if (attempt2Response.usage) {
-    void recordAnthropicUsage({
-      userId: user.id,
-      propertyId,
-      source: "landlord_chat",
-      model: SONNET_MODEL,
-      usage: attempt2Response.usage,
-      metadata: { feature: "test_lab", phase: "jump_state", attempt: 1 },
-    });
-  }
-
-  const attempt2Block = attempt2Response.content?.find((b) => b.type === "tool_use");
-  const attempt2Input =
-    (attempt2Block && attempt2Block.type === "tool_use" ? attempt2Block.input : undefined) as
-      | { answers?: Record<string, unknown> }
-      | undefined;
-
-  const failingFieldSet = new Set(fixableFailures.map((f) => f.fieldId));
-  if (attempt2Input?.answers && typeof attempt2Input.answers === "object") {
-    for (const [fid, value] of Object.entries(attempt2Input.answers)) {
-      if (!failingFieldSet.has(fid)) continue; // Ignore fields the AI shouldn't be revising
-      if (value === null || value === undefined) continue;
-      const stringValue = String(value).trim();
-      if (stringValue === "") {
-        delete answers[fid];
-      } else {
-        answers[fid] = stringValue;
-      }
-    }
-  }
-
-  // Re-validate.
-  let finalFailures = checkConstraints(constraints, answers, fields);
-  if (finalFailures.length === 0) {
-    finalFailures = checkWalker(questions, fields, variables, path, answers);
-  }
-  attempts.push({ label: "retry", answers: { ...answers }, failuresAfter: finalFailures });
-
-  if (finalFailures.length === 0) {
-    return NextResponse.json({ ok: true, scenario, answers } satisfies JumpResponse);
-  }
-
-  return NextResponse.json({
+  return {
     ok: false,
     scenario,
     lastAnswers: answers,
-    failures: finalFailures,
-    diagnostics: buildDiagnostics(answers),
-  } satisfies JumpResponse);
+    failures,
+    diagnostics: {
+      walkOrder: constraints.map((c) => c.questionId),
+      constraints: constraints.map((c) => ({
+        questionId: c.questionId,
+        questionText: c.questionText,
+        isTarget: c.isTarget,
+        requiredFieldIds: c.requiredFieldIds,
+        satisfy: c.satisfy
+          ? { fieldId: c.satisfy.fieldId, operator: c.satisfy.operator, value: c.satisfy.value }
+          : null,
+        avoid: c.avoid.map((a) => ({
+          fieldId: a.fieldId,
+          operator: a.operator,
+          value: a.value,
+          outcome: a.outcome,
+        })),
+      })),
+      attempts: [{ label: "solver", answers: { ...answers }, failuresAfter: failures }],
+      walker: walkWithAnswers(questions, fields, variables, answers, new Set(passedRecapture)),
+    },
+  };
 }

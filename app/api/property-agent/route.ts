@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { callClaude, ClaudeApiError, MODEL, HAIKU_MODEL, SONNET_MODEL, extractText, type AnthropicBlock } from "@/lib/anthropic";
+import { callClaude, ClaudeApiError, AGENT_MODEL, HAIKU_MODEL, extractText, type AnthropicBlock } from "@/lib/anthropic";
 import { DOCS_FULL_TEXT } from "@/lib/docs-content";
 import { generatePropertyProposal, type GeneratePropertyResult } from "@/app/api/generate-property/route";
 import { applyProposalToProperty, mergeProposals, resultToProposalInput, type ProposalInput } from "@/lib/apply-proposal";
@@ -49,9 +49,6 @@ export async function POST(req: Request) {
   }
   const rec = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
 
-  const property = validateProperty(rec.property);
-  if (!property) return NextResponse.json({ error: "Missing or invalid property" }, { status: 400 });
-
   const propertyId = typeof rec.propertyId === "string" ? rec.propertyId : null;
   if (!propertyId) return NextResponse.json({ error: "Missing propertyId" }, { status: 400 });
 
@@ -59,6 +56,22 @@ export async function POST(req: Request) {
   if (!landlordId || landlordId !== user.id) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
+
+  return runPropertyAgent(key, rec, propertyId, landlordId);
+}
+
+/**
+ * The agent turn after auth and ownership checks. Exported so scripts can drive
+ * the agent without a Next request scope; a null landlordId skips usage recording.
+ */
+export async function runPropertyAgent(
+  key: string,
+  rec: Record<string, unknown>,
+  propertyId: string | null,
+  landlordId: string | null,
+): Promise<Response> {
+  const property = validateProperty(rec.property);
+  if (!property) return NextResponse.json({ error: "Missing or invalid property" }, { status: 400 });
 
   const incoming = normalizeMessages(rec.messages);
   if (incoming.length === 0) return NextResponse.json({ error: "No messages provided" }, { status: 400 });
@@ -103,7 +116,7 @@ export async function POST(req: Request) {
   };
   type DebugGeneration = {
     prompt: string;
-    result: { newFields: number; questions: number; deletedQuestions: number; variablesChanged: boolean; notes: string[] };
+    result: { newFields: number; questions: number; deletedQuestions: number; variablesChanged: boolean };
   };
   const debug = {
     startedAt: Date.now(),
@@ -150,18 +163,30 @@ export async function POST(req: Request) {
     const ROUTER_SYSTEM = `You are a router.
 Classify the user's latest message into EXACTLY ONE of the following four states based on what the AI needs to read to answer it:
 
-1. "EDIT" — The user is issuing a direct command to modify the property configuration (add/edit/delete fields, questions, branches, variables, links, or AI instructions).
+1. "EDIT" — The user wants the property configuration changed (add/edit/delete fields, questions, branches, variables, links, or AI instructions), including follow-up tweaks and confirmations of an offered edit. (e.g. "Reject smokers", "Actually make it 2.5x rent", "Also ask when they want to move in", "Yes, go ahead")
 2. "PROPERTY" — The user is asking a question about their specific property flow, auditing it for gaps, or checking if a rule exists. (e.g. "Find gaps in my flow", "How is the income question worded?", "Do I ask about pets?")
 3. "DOCS" — The user is asking how the software platform itself works, pricing, or how to use a feature. (e.g. "How do I share a link?", "What models do you support?")
 4. "OTHER" — Pure pleasantries, simple conversational acknowledgments, or simple declarative memory updates. (e.g. "Hi", "Make a note that I don't allow smoking")
 
 Reply with EXACTLY one token: EDIT, PROPERTY, DOCS, or OTHER.`;
 
+    // Classify only the latest message (with the agent's previous reply as context).
+    // Given the whole history, the router continued the conversation instead of
+    // classifying, so every later turn fell through to the cheapest route.
+    const textOf = (m?: Message) =>
+      !m ? "" : typeof m.content === "string" ? m.content
+        : m.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join(" ");
+    const lastUser = [...incoming].reverse().find((m) => m.role === "user" && typeof m.content === "string");
+    const priorReply = [...incoming].reverse().find((m) => m.role === "assistant" && textOf(m).trim());
     const routerRes = await callClaude(key, {
       model: HAIKU_MODEL,
       system: ROUTER_SYSTEM,
-      messages: incoming,
+      messages: [{
+        role: "user",
+        content: `${priorReply ? `Assistant's previous message (context only):\n${textOf(priorReply).slice(0, 1500)}\n\n` : ""}Latest landlord message to classify:\n${textOf(lastUser)}`,
+      }],
       max_tokens: 10,
+      thinking: { type: "disabled" },
     });
     
     pushUsage("router", HAIKU_MODEL, routerRes.usage);
@@ -180,9 +205,9 @@ Reply with EXACTLY one token: EDIT, PROPERTY, DOCS, or OTHER.`;
     
     let mainModel = HAIKU_MODEL;
     if (route.includes("EDIT")) {
-      mainModel = property.aiInstructions.generationModel === "high" ? MODEL : SONNET_MODEL;
+      mainModel = AGENT_MODEL;
     } else if (route.includes("PROPERTY")) {
-      mainModel = property.aiInstructions.auditModel === "high" ? MODEL : SONNET_MODEL;
+      mainModel = AGENT_MODEL;
     } else {
       mainModel = HAIKU_MODEL; // DOCS and OTHER use Haiku
     }
@@ -193,8 +218,7 @@ Reply with EXACTLY one token: EDIT, PROPERTY, DOCS, or OTHER.`;
     debug.classification = route.includes("EDIT") ? "EDIT" : route.includes("PROPERTY") ? "PROPERTY" : route.includes("DOCS") ? "DOCS" : "OTHER";
     debug.model = mainModel;
     debug.modelReason =
-      debug.classification === "EDIT" ? `EDIT → generationModel="${property.aiInstructions.generationModel}"`
-      : debug.classification === "PROPERTY" ? `PROPERTY → auditModel="${property.aiInstructions.auditModel}"`
+      debug.classification === "EDIT" || debug.classification === "PROPERTY" ? `${debug.classification} → AGENT_MODEL`
       : `${debug.classification} → Haiku`;
 
     for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
@@ -203,7 +227,6 @@ Reply with EXACTLY one token: EDIT, PROPERTY, DOCS, or OTHER.`;
         system: buildSystemBlocks(property, route),
         messages: workingMessages,
         tools: [PROPOSE_TOOL, LOOKUP_DOCS_TOOL, UPDATE_MEMORY_TOOL],
-        max_tokens: 2048,
       });
 
       log(`iter ${iter} usage`, resp.usage);
@@ -263,9 +286,7 @@ Reply with EXACTLY one token: EDIT, PROPERTY, DOCS, or OTHER.`;
               variables: property.variables,
               links: property.links,
               aiInstructions: property.aiInstructions,
-              generationModelOverride: property.aiInstructions.generationModel,
-              onUsage: (usage) => {
-                const usedModel = property.aiInstructions.generationModel === "high" ? MODEL : SONNET_MODEL;
+              onUsage: (usage, usedModel) => {
                 pushUsage("generate_property", usedModel, usage);
                 if (landlordId) {
                   void recordAnthropicUsage({
@@ -294,20 +315,21 @@ Reply with EXACTLY one token: EDIT, PROPERTY, DOCS, or OTHER.`;
                 questions: generated.questions.length,
                 deletedQuestions: generated.deletedQuestionIds.length,
                 variablesChanged: !!generated.variables,
-                notes: generated.notesToUser,
               },
             });
             const summary = [
-              `Proposal drafted (awaiting landlord approval):`,
+              // The schema in the agent's instructions now includes this draft; without saying so the
+              // agent reads its own new question as pre-existing and calls the draft a mistake.
+              `Proposal drafted for the landlord to review (NOT applied yet). The property schema in your instructions now includes this draft, so the items below appear there because you just drafted them:`,
               generated.newFields.length ? `- ${generated.newFields.length} new field(s): ${generated.newFields.map((f) => f.id).join(", ")}` : "",
-              generated.questions.length ? `- ${generated.questions.length} question(s) added or updated` : "",
+              generated.questions.length ? `- question(s) added or updated: ${generated.questions.map((q) => `"${q.text}"`).join("; ")}` : "",
               generated.deletedQuestionIds.length ? `- ${generated.deletedQuestionIds.length} question(s) to delete` : "",
               generated.variables ? `- variables updated` : "",
               generated.links ? `- links updated` : "",
               generated.aiInstructions ? `- AI instructions updated` : "",
-              generated.notesToUser.length ? `Notes: ${generated.notesToUser.join(" ")}` : "",
+              `Briefly tell the landlord what the draft does and that they can review and apply it in the proposal panel.`,
             ].filter(Boolean).join("\n");
-            toolResults.push({ type: "tool_result", tool_use_id: use.id, content: summary || "Proposal drafted." });
+            toolResults.push({ type: "tool_result", tool_use_id: use.id, content: summary });
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
             log(`propose_property_changes failed: ${msg}`);

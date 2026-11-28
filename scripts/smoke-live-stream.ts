@@ -3,7 +3,7 @@
  * plus a prompt-cache check across two sequential calls with the same stable system.
  * Run: CLAUDE_API_KEY=... npx tsx scripts/smoke-live-stream.ts
  */
-import { callClaudeStream, cacheableSystem, SONNET_MODEL } from "../lib/anthropic";
+import { callClaudeStream, cacheableSystem, TENANT_CHAT_EFFORT, TENANT_CHAT_MODEL } from "../lib/anthropic";
 import { createReplyExtractor } from "../lib/stream-reply";
 import { buildStableSystemPrompt } from "../lib/chat-engine";
 import { resolveAiInstructions } from "../lib/property";
@@ -63,7 +63,8 @@ async function oneTurn(label: string) {
   let deltas = 0;
   let streamed = "";
   const resp = await callClaudeStream(key!, {
-    model: SONNET_MODEL,
+    model: TENANT_CHAT_MODEL,
+    effort: TENANT_CHAT_EFFORT,
     system: cacheableSystem(typeof system === "string" ? system : (system as unknown as string)),
     messages: [{
       role: "user",
@@ -74,8 +75,7 @@ async function oneTurn(label: string) {
       }],
     }],
     tools: [RESPOND_TOOL as never],
-    tool_choice: { type: "tool", name: "screen_response" },
-    max_tokens: 1024,
+    requiredTool: "screen_response",
   }, {
     onInputJsonDelta: (pj: string) => { deltas++; streamed += extractor.push(pj); },
   });

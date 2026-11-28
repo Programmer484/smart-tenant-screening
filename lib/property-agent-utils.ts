@@ -20,7 +20,7 @@ export type Message = { role: "user" | "assistant"; content: string | AnthropicB
 
 export const PROPOSE_TOOL = {
   name: "propose_property_changes",
-  description: "Draft changes to the property (fields, questions, branches, variables, links, AI instructions). Landlord approves the diff. Ask for specifics first if the request is ambiguous.",
+  description: "Draft changes to the property (fields, questions, branches, variables, links, AI instructions). Landlord approves the diff. Describe everything that should change in one call.",
   input_schema: {
     type: "object" as const,
     properties: {
@@ -101,7 +101,8 @@ export function buildSystemBlocks(property: Property, route?: string) {
 3. HELP — answer how-to questions about Smart Tenant Chat. Call lookup_docs if you don't have docs in context.
 
 Rules:
-- Before propose_property_changes, ensure the request is specific. Ask one follow-up in chat if a threshold, date, value, or edge case is unclear.
+- Draft as soon as the request is actionable. For details with a common-sense reading (gross monthly income, the applicant counting toward an occupancy cap, other pet types being allowed), draft with that reading and state the assumption in one short line so the landlord can correct it. Ask first only when you cannot draft at all, e.g. "add an income check" with no threshold.
+- When the landlord's next message adds to or changes a request you asked about, treat it as the answer: draft everything requested so far in one propose_property_changes call.
 - Mixed message (question + command in one turn): answer the question only — do NOT call propose_property_changes in the same turn. After your answer, briefly offer to make the edit ("Want me to add that?"). The landlord will confirm in their next message; only then call propose_property_changes.
 - Be terse: ${route === "OTHER" ? "1-2 sentences MAXIMUM. Since this is casual chat or a simple fact update, do not be overly verbose or over-explain." : "2–4 sentences. Markdown only when it helps (**bold** key terms, numbered list for multi-finding audits). No header pileups."}
 - Never invent fields, features, or behaviors not in the schema or docs.

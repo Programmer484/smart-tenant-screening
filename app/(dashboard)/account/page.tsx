@@ -344,7 +344,7 @@ async function UsageTab({ user }: { user: User }) {
           </table>
         )}
         <p className="mt-3 text-[11px] text-[#1a2e2a]/35">
-          Showing the most recent {recent.length} of all events. Costs derived from list prices for Opus 4.8 (input $15/M, cache write $18.75/M, cache read $1.50/M, output $75/M) and Whisper-1 ($0.006/min).
+          Showing the most recent {recent.length} of all events. Costs derived from the list prices in lib/pricing.ts at the time of each call, plus Whisper-1 ($0.006/min).
         </p>
       </section>
     </section>

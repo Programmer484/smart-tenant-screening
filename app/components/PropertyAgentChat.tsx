@@ -30,7 +30,6 @@ type AgentProposalPayload = {
   deletedVariableIds?: Proposal["deletedVariableIds"];
   links?: Proposal["links"];
   aiInstructions?: Proposal["aiInstructions"];
-  notesToUser?: Proposal["notesToUser"];
   acceptanceChecks?: Proposal["acceptanceChecks"];
 };
 
@@ -64,7 +63,6 @@ type Props = {
   /** Latest turn's debug trace, surfaced in the property Debug tab. */
   onDebugTrace: (trace: AgentDebugTrace) => void;
   onMemoryChange: (next: string) => void;
-  onAiInstructionsChange: (next: AiInstructions) => void;
 };
 
 function getDisplayText(content: string | Block[]): string {
@@ -119,7 +117,7 @@ const MD_COMPONENTS = {
   ),
 };
 
-export default function PropertyAgentChat({ propertyId, property, open, onOpenChange, pendingProposal, onPendingProposalChange, onReviewProposal, onDebugTrace, onMemoryChange, onAiInstructionsChange }: Props) {
+export default function PropertyAgentChat({ propertyId, property, open, onOpenChange, pendingProposal, onPendingProposalChange, onReviewProposal, onDebugTrace, onMemoryChange }: Props) {
   const [view, setView] = useState<"chat" | "settings">("chat");
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -236,7 +234,6 @@ export default function PropertyAgentChat({ propertyId, property, open, onOpenCh
           deletedVariableIds: data.proposal.deletedVariableIds ?? [],
           links: data.proposal.links,
           aiInstructions: data.proposal.aiInstructions,
-          notesToUser: data.proposal.notesToUser,
           acceptanceChecks: data.proposal.acceptanceChecks,
         });
       } else if (pendingProposal) {
@@ -395,45 +392,6 @@ export default function PropertyAgentChat({ propertyId, property, open, onOpenCh
                     className="h-32 w-full resize-none rounded-lg border border-foreground/10 bg-[#f7f9f8] px-3 py-2 font-mono text-xs leading-relaxed text-foreground placeholder:text-foreground/35 focus:border-teal-700/50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/15"
                   />
                   <div className="text-[10px] text-foreground/45 text-right">{property.agentMemory.length} chars</div>
-                </div>
-                
-                <div className="space-y-4">
-                  <h4 className="text-sm font-medium text-foreground/80">AI Capabilities</h4>
-                  <div className="space-y-3">
-                    <div className="flex flex-col gap-1">
-                      <label className="text-xs font-semibold text-foreground/75">Q&A and Audit Effort</label>
-                      <select
-                        value={property.aiInstructions.auditModel ?? "normal"}
-                        onChange={(e) => onAiInstructionsChange({ ...property.aiInstructions, auditModel: e.target.value as "normal" | "high" })}
-                        className="rounded-lg border border-foreground/10 bg-white px-3 py-2 text-sm text-foreground focus:border-teal-700/50 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
-                      >
-                        <option value="normal">Normal</option>
-                        <option value="high">High</option>
-                      </select>
-                    </div>
-                    <div className="flex flex-col gap-1">
-                      <label className="text-xs font-semibold text-foreground/75">Property Editing Effort</label>
-                      <select
-                        value={property.aiInstructions.generationModel ?? "normal"}
-                        onChange={(e) => onAiInstructionsChange({ ...property.aiInstructions, generationModel: e.target.value as "normal" | "high" })}
-                        className="rounded-lg border border-foreground/10 bg-white px-3 py-2 text-sm text-foreground focus:border-teal-700/50 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
-                      >
-                        <option value="normal">Normal</option>
-                        <option value="high">High</option>
-                      </select>
-                    </div>
-                    <div className="flex flex-col gap-1">
-                      <label className="text-xs font-semibold text-foreground/75">Tenant Chat Effort</label>
-                      <select
-                        value={property.aiInstructions.tenantChatModel ?? "normal"}
-                        onChange={(e) => onAiInstructionsChange({ ...property.aiInstructions, tenantChatModel: e.target.value as "normal" | "high" })}
-                        className="rounded-lg border border-foreground/10 bg-white px-3 py-2 text-sm text-foreground focus:border-teal-700/50 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
-                      >
-                        <option value="normal">Normal</option>
-                        <option value="high">High</option>
-                      </select>
-                    </div>
-                  </div>
                 </div>
               </div>
               <div className="flex items-center justify-end border-t border-black/8 px-4 py-2">
