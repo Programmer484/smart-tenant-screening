@@ -5,24 +5,23 @@ import { PropertySettingsPanel, settingsTabs, type SettingsTab } from "@/app/com
 import FlowEditor from "@/app/components/FlowEditor";
 import { RuleProposalModal, type Proposal } from "@/app/components/RuleProposalModal";
 import { applyProposalToProperty } from "@/lib/apply-proposal";
-import type { EvaluationResult } from "@/lib/testing/evaluator";
 import type { Interview, QuestionScenario } from "@/lib/testing/question-scenarios";
 import type { GeneratePropertyResult } from "@/app/api/generate-property/route";
 import { ANTHROPIC_PRICING, computeAnthropicCost, type ModelUsage } from "@/lib/pricing";
 
-type Review = { proposal?: Proposal; after?: Interview; grade?: EvaluationResult; spend?: ModelUsage[] };
+type Review = { proposal?: Proposal; after?: Interview; spend?: ModelUsage[] };
 const button = "rounded-lg border border-teal-700 px-4 py-2 text-sm font-medium text-teal-800 hover:bg-teal-50 disabled:opacity-50";
 const primary = "rounded-lg bg-teal-800 px-4 py-2 text-sm font-medium text-white hover:bg-teal-900 disabled:opacity-50";
 
 async function post<T>(url: string, payload: unknown): Promise<T> {
   const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-  if (response.redirected || response.status === 401) throw new Error("Sign in to run generation or the AI judge.");
+  if (response.redirected || response.status === 401) throw new Error("Sign in to run generation.");
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "Request failed. Try again.");
   return data;
 }
 
-export function EvaluationWorkbench({ scenarios, instructions }: { scenarios: QuestionScenario[]; instructions: string }) {
+export function EvaluationWorkbench({ scenarios }: { scenarios: QuestionScenario[] }) {
   const [id, setId] = useState(scenarios[0].id);
   const [busy, setBusy] = useState(false);
   const scenario = scenarios.find(item => item.id === id)!;
@@ -36,8 +35,6 @@ export function EvaluationWorkbench({ scenarios, instructions }: { scenarios: Qu
         </select></label>
     </header>
     <ScenarioRun key={id} scenario={scenario} setBusy={setBusy} />
-    <details className="mt-6 rounded-lg border border-gray-200 p-4"><summary className="cursor-pointer text-sm font-medium">Judge instructions</summary>
-      <pre className="mt-3 whitespace-pre-wrap text-xs leading-relaxed">{instructions}</pre></details>
   </main>;
 }
 
@@ -78,22 +75,15 @@ function ScenarioRun({ scenario, setBusy }: { scenario: QuestionScenario; setBus
   function navigate(index: number) {
     setStep(index); setView(reviews[index]?.after ? "after" : "before"); setError("");
   }
-  async function run(action: "generate" | "grade") {
-    setError(""); setTask(action); setBusy(true);
+  async function run() {
+    setError(""); setTask("generate"); setBusy(true);
     try {
-      if (action === "generate") {
-        const result = await post<GeneratePropertyResult & { usage?: ModelUsage[] }>("/api/generate-property", {
-          description: step.prompt, existingFields: before.fields, existingQuestions: before.questions,
-          variables: before.variables, links: before.links, aiInstructions: before.aiInstructions,
-        });
-        const { questions, usage = [], ...rest } = result;
-        update({ proposal: { ...rest, proposedQuestions: questions }, spend: [...(review.spend ?? []), ...usage] });
-      } else {
-        const grade = await post<EvaluationResult>("/api/testing/grade-question", {
-          scenario: scenario.id, step: stepIndex, before, after: review.after, proposal: review.proposal,
-        });
-        update({ grade, spend: [...(review.spend ?? []), ...(grade.usage ? [grade.usage] : [])] });
-      }
+      const result = await post<GeneratePropertyResult & { usage?: ModelUsage[] }>("/api/generate-property", {
+        description: step.prompt, existingFields: before.fields, existingQuestions: before.questions,
+        variables: before.variables, links: before.links, aiInstructions: before.aiInstructions,
+      });
+      const { questions, usage = [], ...rest } = result;
+      update({ proposal: { ...rest, proposedQuestions: questions }, spend: [...(review.spend ?? []), ...usage] });
     } catch (err) { setError(err instanceof Error ? err.message : "Request failed."); }
     finally { setTask(""); setBusy(false); }
   }
@@ -124,24 +114,18 @@ function ScenarioRun({ scenario, setBusy }: { scenario: QuestionScenario; setBus
     <aside className="space-y-5 rounded-xl border border-gray-200 bg-white p-5">
       <div><p className="text-sm font-medium text-teal-800">Prompt {stepIndex + 1} of {scenario.steps.length}</p>
         <h2 className="mt-2 text-lg font-semibold">{step.prompt}</h2></div>
-      <section><h3 className="mb-2 font-semibold">Assessment criteria</h3>
+      <section><h3 className="mb-2 font-semibold">Expected behavior</h3>
         <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed">
           {step.requirements.map(criterion => <li key={criterion}>{criterion}</li>)}
         </ul>
       </section>
 
       <div className="flex flex-wrap gap-2">
-        {!review.after && <button className={primary} disabled={!ready || !!task || !!review.proposal} onClick={() => run("generate")}>{task === "generate" ? "Generating…" : "Run prompt"}</button>}
-        {review.after && <button className={button} disabled={!!task} onClick={() => run("grade")}>{task === "grade" ? "Grading…" : "Run AI judge"}</button>}
+        {!review.after && <button className={primary} disabled={!ready || !!task || !!review.proposal} onClick={() => void run()}>{task === "generate" ? "Generating…" : "Run prompt"}</button>}
         {stepIndex > 0 && <button className={button} disabled={!!task} onClick={() => navigate(stepIndex - 1)}>Previous prompt</button>}
         {review.after && stepIndex + 1 < scenario.steps.length && <button className={primary} disabled={!!task} onClick={() => navigate(stepIndex + 1)}>Next prompt</button>}
       </div>
       {error && <p role="alert" className="text-sm text-red-700">{error} {error.startsWith("Sign in") && <a className="underline" href="/login?next=/question-evaluator">Sign in</a>}</p>}
-      {review.grade && <section aria-live="polite" className="space-y-2 border-t pt-4 text-sm">
-        <h3 className="font-semibold">AI assessment · {review.grade.pass ? "Pass" : "Fail"} · {review.grade.score}/100</h3>
-        <p>{review.grade.summary}</p>
-        {[...review.grade.failedRequirements.map(r => "Fail: " + r), ...review.grade.passedRequirements.map(r => "Pass: " + r)].map((r,i) => <p key={i}>{r}</p>)}
-      </section>}
       {reviews.some(r => r?.proposal) && <button className="text-sm text-teal-800 underline" disabled={!!task} onClick={() => {
         setReviews([]); setStep(0); setView("before"); setError("");
       }}>Restart scenario</button>}
@@ -166,7 +150,7 @@ function CostTable({ reviews }: { reviews: Review[] }) {
   }
   const perPrompt = reviews.map(r => (r?.spend ?? []).reduce((sum, c) => sum + computeAnthropicCost(c.model, c), 0));
   const total = perPrompt.reduce((a, b) => a + b, 0);
-  if (!byModel.size) return <p className="text-sm text-gray-600">No API calls yet. Run a prompt or the AI judge to see estimated cost.</p>;
+  if (!byModel.size) return <p className="text-sm text-gray-600">No API calls yet. Run a prompt to see estimated cost.</p>;
   return <div className="space-y-6 text-sm">
     <p className="text-2xl font-semibold">{usd(total)} <span className="text-sm font-normal text-gray-600">estimated for this scenario run</span></p>
     <div className="overflow-x-auto"><table className="w-full text-left tabular-nums">
