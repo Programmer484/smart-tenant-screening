@@ -214,23 +214,28 @@ export default function PropertySetupPage() {
       return;
     }
     setEditSlugPending(true);
-    const slugCheck = await checkSlugAvailable(newSlug, id);
-    if (!slugCheck.ok) {
-      toast.error("Couldn't check link availability. Please try again.");
+    try {
+      const slugCheck = await checkSlugAvailable(newSlug, id);
+      if (!slugCheck.ok) {
+        toast.error("Couldn't check link availability. Please try again.");
+        return;
+      }
+      if (!slugCheck.available) {
+        toast.error("This link is already taken. Please choose another one.");
+        return;
+      }
+      const res = await save({ slug: newSlug });
+      if (!res?.error) {
+        setSlug(newSlug);
+        setEditSlugModalOpen(false);
+        toast.success("Sharing link updated");
+      }
+    } catch {
+      // Server action calls throw (not return) on network errors or after a redeploy
+      // makes this tab's action IDs stale; without this the button stays on "Saving...".
+      toast.error("Couldn't save the link. Reload the page and try again.");
+    } finally {
       setEditSlugPending(false);
-      return;
-    }
-    if (!slugCheck.available) {
-      toast.error("This link is already taken. Please choose another one.");
-      setEditSlugPending(false);
-      return;
-    }
-    const res = await save({ slug: newSlug });
-    setEditSlugPending(false);
-    if (!res?.error) {
-      setSlug(newSlug);
-      setEditSlugModalOpen(false);
-      toast.success("Sharing link updated");
     }
   }
 
@@ -1203,7 +1208,7 @@ export default function PropertySetupPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <dialog
             ref={editSlugDialogRef}
-            className="w-full max-w-sm rounded-xl border border-black/8 bg-white p-0 shadow-xl"
+            className="fixed inset-0 z-50 m-auto w-full max-w-sm rounded-xl border border-black/8 bg-white p-0 shadow-xl backdrop:bg-black/40"
             onClose={() => setEditSlugModalOpen(false)}
           >
             <form onSubmit={handleEditSlugSubmit} className="p-6">
