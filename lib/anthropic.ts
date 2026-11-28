@@ -67,13 +67,14 @@ export const GENERATION_EFFORT: Effort = "low";
 export const AGENT_MODEL = SONNET_MODEL;
 /**
  * Tenant screening replies (/api/chat respond phase) and answer extraction (always HAIKU_MODEL).
- * Picked with scripts/eval-tenant-chat.ts (2026-11-28): Haiku at low passed every scripted
- * applicant (ambiguous pay, corrections, breed-only pets, injection, off-topic limit) at
- * ~1/6 the cost of Sonnet.
+ * Picked with scripts/eval-tenant-chat.ts (2026-11-28, ambiguous/unclear/incomplete answers):
+ * at low, the reply sometimes ignored the screening state (kept asking after a rejection,
+ * jumped back to an answered question); medium didn't, for ~15% more cost and ~0.4s per
+ * turn. Sonnet low cost ~15x Haiku.
  */
 export const TENANT_CHAT_MODEL = HAIKU_MODEL;
-export const TENANT_CHAT_EFFORT: Effort = "low";
-export const EXTRACT_EFFORT: Effort = "low";
+export const TENANT_CHAT_EFFORT: Effort = "medium";
+export const EXTRACT_EFFORT: Effort = "medium";
 
 /**
  * Request headers + body shared by callClaude and callClaudeStream.

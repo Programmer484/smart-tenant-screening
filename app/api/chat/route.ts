@@ -523,10 +523,18 @@ export async function respondToTenant(
   // clarification ride in a <screening_state> block on the last user message.
 
   const respondStableSystem = buildStableSystemPrompt(title, description, fields, questions, ai, variables, links, "respond");
+  // The question the applicant was answering is still open and some of its fields
+  // got nothing (invalid values already get their own clarification note).
+  const unrecorded = !skipExtraction && messageRelevant && questionBeforeExtraction && nextQuestion?.id === questionBeforeExtraction.id
+    ? questionBeforeExtraction.fieldIds
+        .filter((fid) => mergedAnswers[fid] === undefined && !invalidExtractions.some((iv) => iv.fieldId === fid))
+        .map((fid) => fields.find((f) => f.id === fid)?.label || fid)
+    : [];
   const respondTurnContext = buildTurnContext(fields, questions, mergedAnswers, variables, {
     overrideBranchOutcome: sessionStatus === "rejected" ? "reject" : branchOutcome,
     responseContext,
     invalidExtractions,
+    unrecorded,
   });
 
   // The respond model runs Sonnet by default and Opus only when the landlord

@@ -155,7 +155,7 @@ const GROUNDING_INSTRUCTION =
 
 /** The stable extraction directive (byte-identical across every turn). */
 const EXTRACTION_RULES =
-  "Your only job right now is to extract field values from the applicant's LATEST message into the FIELD SCHEMA. Only use field IDs from the schema. If a value was implied earlier but not yet extracted, extract it now. Set message_relevant based on whether the latest user message (not earlier ones) is related to this rental application. Do not write a reply.";
+  "Your only job right now is to extract field values from the applicant's LATEST message into the FIELD SCHEMA. Only use field IDs from the schema. If a value was implied earlier but not yet extracted, extract it now. Only extract a value the applicant actually gave. If their answer isn't enough to determine it (an hourly rate with no hours, a partial phone number or address, a date that doesn't exist), leave that field out so they are asked to clarify; never fill the gap with an assumption. Set message_relevant based on whether the latest user message (not earlier ones) is related to this rental application. Do not write a reply.";
 
 /** FIELD SCHEMA block WITHOUT per-turn answer values (stable across turns). */
 function renderFieldSchema(fields: LandlordField[]): string {
@@ -301,6 +301,8 @@ export function buildTurnContext(
     overrideBranchOutcome?: "reject" | null;
     responseContext?: string;
     invalidExtractions?: InvalidExtractionNote[];
+    /** Labels of fields the applicant was just asked for but that this turn did not record. */
+    unrecorded?: string[];
   } = {},
 ): string {
   const walked = walkTree(questions, fields, answers, variables);
@@ -340,6 +342,10 @@ export function buildTurnContext(
         `NEXT ACTION:\n${nextInstruction}`,
       ];
 
+  if (opts.unrecorded?.length && branchOutcome !== "reject") {
+    parts.push(`NOT RECORDED:\nThe applicant's latest message did not give a usable answer for: ${opts.unrecorded.join(", ")}. Nothing was saved for it, so do not say it was noted or move past it. If they tried to answer, say briefly what is missing or unclear and ask for it again; otherwise ask the question.`);
+  }
+
   if (opts.invalidExtractions?.length) {
     const lines = opts.invalidExtractions
       .map(
@@ -366,6 +372,8 @@ export function buildTurnContext(
 export function buildExtractTurnContext(
   fields: LandlordField[],
   answers: Record<string, string>,
+  // ponytail: UTC date, so it can be a day off near midnight; use the listing's timezone if that ever matters.
+  today = new Date(),
 ): string {
   const captured = fields.filter((f) => answers[f.id] !== undefined);
   const missing = fields.filter((f) => answers[f.id] === undefined);
@@ -373,5 +381,5 @@ export function buildExtractTurnContext(
     ? captured.map((f) => `  - ${f.id} = "${answers[f.id]}"`).join("\n")
     : "  (none yet)";
   const missingBlock = missing.length ? missing.map((f) => f.id).join(", ") : "(none)";
-  return `<screening_state>\nAlready captured (do not duplicate unless the latest message changes them):\n${capturedBlock}\n\nStill missing: ${missingBlock}\nExtract values for still-missing fields from the applicant's LATEST message when present.\n</screening_state>`;
+  return `<screening_state>\nAlready captured (do not duplicate unless the latest message changes them):\n${capturedBlock}\n\nStill missing: ${missingBlock}\nExtract values for still-missing fields from the applicant's LATEST message when present.\n\nToday's date: ${today.toISOString().slice(0, 10)}. A date given without a year means its next occurrence after today.\n</screening_state>`;
 }

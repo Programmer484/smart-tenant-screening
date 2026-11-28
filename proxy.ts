@@ -16,7 +16,7 @@ const SHORT_CIRCUIT_PREFIXES = [
 
 export async function proxy(request: NextRequest) {
   const { pathname: earlyPath } = request.nextUrl;
-  if (earlyPath === "/question-evaluator" || SHORT_CIRCUIT_PREFIXES.some((p) => earlyPath.startsWith(p))) {
+  if (earlyPath === "/question-evaluator" || earlyPath === "/chat-evaluator" || SHORT_CIRCUIT_PREFIXES.some((p) => earlyPath.startsWith(p))) {
     return NextResponse.next({ request });
   }
 

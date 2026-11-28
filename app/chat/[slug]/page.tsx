@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { ConfirmDialog } from "@/app/components/ConfirmDialog";
+import { ChatBubble, ExtractionLog } from "@/app/components/ChatBubble";
 import type { PropertyRecord, PropertyLinks, AiInstructions, PropertyVariable } from "@/lib/property";
 import { resolveAiInstructions, DEFAULT_LINKS } from "@/lib/property";
 import type { LandlordField } from "@/lib/landlord-field";
@@ -31,30 +32,6 @@ type ChatConfig = {
 
 function generateId() {
   return Math.random().toString(36).slice(2, 9);
-}
-
-function ExtractionLog({ extracted }: { extracted: Extraction[] }) {
-  const [open, setOpen] = useState(false);
-  if (!extracted.length) return null;
-  return (
-    <div className="mt-1 ml-1">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        className="flex items-center gap-1 text-[10px] text-[#1a2e2a]/35 hover:text-[#1a2e2a]/60"
-      >
-        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" className={`transition-transform ${open ? "rotate-90" : ""}`}>
-          <path d="M3 2l4 3-4 3" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-        {extracted.length} field{extracted.length > 1 ? "s" : ""} extracted
-      </button>
-      {open && (
-        <pre className="mt-1.5 rounded-lg border border-black/8 bg-black/[0.03] px-3 py-2 font-mono text-[10px] leading-relaxed text-[#1a2e2a]/60">
-          {JSON.stringify(extracted, null, 2)}
-        </pre>
-      )}
-    </div>
-  );
 }
 
 export default function ChatPage() {
@@ -143,7 +120,7 @@ export default function ChatPage() {
           : `greet them by name and ask the next screening question`;
         prompt = `(new conversation — the applicant's name is ${tenantName}. ${instruction})`;
       } else {
-        const instruction = greetingWithoutName || `very concisely introduce yourself and ask the first screening question`;
+        const instruction = greetingWithoutName || `very concisely introduce yourself and ask the next screening question`;
         prompt = `(new conversation — ${instruction})`;
       }
 
@@ -638,19 +615,7 @@ export default function ChatPage() {
         <div className="flex w-full max-w-xl flex-col gap-3">
           {messages.map((msg) => (
             <div key={msg.id} className="flex flex-col">
-              <div className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
-                <div className={`max-w-[80%] whitespace-pre-wrap rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-sm ${msg.role === "assistant" ? "rounded-tl-sm bg-white text-[#1a2e2a]" : "rounded-tr-sm bg-teal-800 text-white"
-                  }`}>
-                  {msg.text.split(/(\*\*[^*]+\*\*)/).map((part, i) =>
-                    part.startsWith("**") && part.endsWith("**")
-                      ? <strong key={i}>{part.slice(2, -2)}</strong>
-                      : part
-                  )}
-                  {msg.streaming && (
-                    <span className="ml-0.5 inline-block h-3.5 w-[2px] translate-y-0.5 animate-pulse rounded-full bg-current align-baseline" aria-hidden />
-                  )}
-                </div>
-              </div>
+              <ChatBubble role={msg.role} text={msg.text} streaming={msg.streaming} />
               {showDebug && msg.role === "assistant" && msg.extracted && (
                 <ExtractionLog extracted={msg.extracted} />
               )}

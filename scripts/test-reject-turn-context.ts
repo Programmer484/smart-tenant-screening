@@ -30,4 +30,8 @@ assert.ok(!offTopic.includes("Ask exactly this"), offTopic);
 // Normal turn still asks the next question.
 assert.ok(buildTurnContext(fields, questions, { income: "7000" }).includes("How many people"));
 
+// An unrecorded answer is flagged on a normal turn, never on a reject turn.
+assert.ok(buildTurnContext(fields, questions, { income: "7000" }, [], { unrecorded: ["Occupants"] }).includes("NOT RECORDED"));
+assert.ok(!buildTurnContext(fields, questions, { income: "5999" }, [], { overrideBranchOutcome: "reject", unrecorded: ["Occupants"] }).includes("NOT RECORDED"));
+
 console.log("reject turn context: all passed");

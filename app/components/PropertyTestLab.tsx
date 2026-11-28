@@ -515,7 +515,7 @@ export default function PropertyTestLab({
       // Use a synthetic prompt so the AI produces the next-question greeting.
       const greetPrompt = persona.answers && Object.keys(persona.answers).length > 0
         ? "(start of conversation — the applicant is already partway through. Greet briefly and ask the next pending screening question. Do NOT re-ask anything already answered.)"
-        : "(start of conversation — greet briefly and ask the first screening question.)";
+        : "(start of conversation — greet briefly and ask the next screening question.)";
 
       const result = await callChat(persona, state, [{ role: "user", content: greetPrompt }], true);
       if ("error" in result) {
