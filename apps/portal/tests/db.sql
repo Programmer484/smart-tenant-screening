@@ -17,7 +17,7 @@ grant execute on all functions in schema pg_temp to authenticated, anon, service
 create temp table t (k text primary key, v text);
 grant all on t to authenticated, service_role;
 
--- Ids: owner a1, managers a2 (Alex) a3 (Sam), unrelated a4 (Olive), residents b1 (Rita) b2 (Ray).
+-- Ids: owner a1, managers a2 (Manager 1) a3 (Manager 2), unrelated owner a4, residents b1 (1A) b2 (2B).
 -- Rita reports an issue; retrying the same client_id does not duplicate it.
 select pg_temp.act('00000000-0000-0000-0000-0000000000b1');
 set local role authenticated;
@@ -72,7 +72,7 @@ select pg_temp.check(not portal.publish_assistant_turn((select v::uuid from t wh
 reset role;
 select pg_temp.act('00000000-0000-0000-0000-0000000000a3');
 set local role authenticated;
-select pg_temp.check((select not ok and manager_name = 'Alex' from portal.take_over((select v::uuid from t where k = 'issue'))),
+select pg_temp.check((select not ok and manager_name = 'Manager 1' from portal.take_over((select v::uuid from t where k = 'issue'))),
   'second claim loses and names the holder');
 reset role;
 select pg_temp.check((select count(*) from portal.messages where author_kind = 'assistant') = 0, 'no assistant message published');

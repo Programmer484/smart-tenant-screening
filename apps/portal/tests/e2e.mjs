@@ -11,7 +11,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Sign in and build the @supabase/ssr session cookie (chunked like the library does).
 async function login(email) {
   const sb = createClient(URL_, ANON, { auth: { persistSession: false } });
-  const { data, error } = await sb.auth.signInWithPassword({ email, password: "password123" });
+  const { data, error } = await sb.auth.signInWithPassword({ email, password: "tefi" });
   if (error) throw error;
   const name = `sb-${new URL(URL_).hostname.split(".")[0]}-auth-token`;
   const value = "base64-" + Buffer.from(JSON.stringify(data.session)).toString("base64url");
@@ -42,7 +42,7 @@ async function waitFor(user, id, pred, ms = 90000) {
 }
 
 const [rita, ray, alex, sam, olive] = await Promise.all(
-  ["rita", "ray", "alex", "sam", "olive"].map((n) => login(`${n}@example.com`)));
+  ["resident1a", "resident2b", "manager1", "manager2", "owner2"].map((n) => login(`${n}@example.com`)));
 
 // Resident reports a leak with a photo.
 const { id } = await rita.json("/api/issues", { tenancyId: "00000000-0000-0000-0000-00000000e001", title: "Kitchen sink leak" });
