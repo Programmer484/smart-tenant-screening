@@ -3,6 +3,7 @@
   "private": true,
   "workspaces": ["apps/*", "packages/*"],
   "scripts": {
+    "db:push": "npx --yes supabase@3.4.0 db push --remote",
     "dev:screening": "npm run dev -w apps/screening",
     "dev:portal": "npm run dev -w apps/portal",
     "build": "npm run build --workspaces --if-present"

@@ -10,8 +10,8 @@ This project is configured to use a cloud-first database workflow, bypassing loc
 ## Key Commands
 
 - **Link project**: `npx supabase link --project-ref tiouqtitohqjcpfmjodj` (Already completed)
-- **Check migration status**: `npx supabase migration list`
-- **Push migrations to cloud**: `npx supabase db push`
+- **Check migration status**: `npx --yes supabase@3.4.0 migration list --remote`
+- **Push migrations to cloud**: `npm run db:push`
 
 ## Migration History
 
