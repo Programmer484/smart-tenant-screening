@@ -8,7 +8,7 @@ select '00000000-0000-0000-0000-000000000000', u.id::uuid, 'authenticated', 'aut
   extensions.crypt('tefi', extensions.gen_salt('bf')), now(),
   '{"provider":"email","providers":["email"]}', '{}', now(), now(), '', '', '', ''
 from (values
-  ('00000000-0000-0000-0000-0000000000a1', 'test@example.com'),   -- owner (also uses screening)
+  ('00000000-0000-0000-0000-0000000000a1', 'owner@example.com'),   -- owner (also uses screening)
   ('00000000-0000-0000-0000-0000000000a2', 'manager1@example.com'),       -- assigned manager
   ('00000000-0000-0000-0000-0000000000a3', 'manager2@example.com'),        -- assigned manager
   ('00000000-0000-0000-0000-0000000000a4', 'owner2@example.com'),      -- unrelated manager (other property)
