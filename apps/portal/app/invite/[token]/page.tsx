@@ -1,9 +1,8 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-
-const inputClass =
-  "w-full rounded-lg border border-black/10 bg-white px-4 py-2.5 text-sm text-[#1a2e2a] placeholder:text-[#1a2e2a]/40 focus:border-teal-700/40 focus:outline-none focus:ring-2 focus:ring-teal-700/20";
+import { button, Card, Field, inputClass, Notice, Page, PageHeader } from "../../ui";
+import { SubmitButton } from "../../ui-client";
 
 export default async function InvitePage({
   params,
@@ -33,39 +32,38 @@ export default async function InvitePage({
     redirect(data?.[0]?.role === "manager" ? "/inbox" : "/");
   }
 
+  // The RPC rejects a wrong recipient with a message that mentions the email address.
+  const wrongEmail = !!error && /email/i.test(error);
+
   return (
-    <main className="mx-auto max-w-2xl space-y-6 p-4 text-[#1a2e2a]">
-      <section className="rounded-xl border border-black/10 bg-white p-5">
-        <h1 className="text-xl font-semibold">Accept invitation</h1>
+    <Page narrow>
+      <PageHeader title="You're invited" description="Accept to join the Tenant Portal for your property." />
 
-        {error && (
-          <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">
-            {error}
-          </p>
-        )}
+      {error && (
+        <Notice tone="red">
+          <p>{error}</p>
+          {wrongEmail && (
+            <>
+              <p className="mt-2">This invitation was sent to a different email address. Sign out and sign in with the invited email.</p>
+              <form action="/auth/signout" method="post" className="mt-3">
+                <button type="submit" className={button.secondary}>Sign out</button>
+              </form>
+            </>
+          )}
+        </Notice>
+      )}
 
+      <Card>
+        <p className="text-sm text-ink/60">
+          Signed in as <span className="font-medium text-ink">{user.email}</span>
+        </p>
         <form action={accept} className="mt-4 space-y-4">
-          <label className="block text-sm font-medium">
-            Your name
-            <input name="name" className={`${inputClass} mt-1`} />
-          </label>
-          <button
-            type="submit"
-            className="rounded-lg bg-teal-800 px-4 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90"
-          >
-            Accept invitation
-          </button>
+          <Field label="Your name" hint="Shown to your property team">
+            <input name="name" required autoComplete="name" className={inputClass} />
+          </Field>
+          <SubmitButton pending="Joining…">Accept invitation</SubmitButton>
         </form>
-
-        <div className="mt-6 flex flex-wrap items-center gap-2 text-xs text-[#1a2e2a]/60">
-          <span>You&apos;re signed in as {user.email}. Wrong account?</span>
-          <form action="/auth/signout" method="post">
-            <button type="submit" className="font-medium text-teal-700 hover:underline">
-              Sign out
-            </button>
-          </form>
-        </div>
-      </section>
-    </main>
+      </Card>
+    </Page>
   );
 }

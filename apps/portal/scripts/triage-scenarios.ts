@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { deflateSync } from "node:zlib";
-// @ts-expect-error node needs the .ts extension
 import { generateTurn } from "../lib/triage.ts";
+import { costUsd, DEFAULT_MODEL, isModel, usd } from "../lib/models.ts";
+
+// Pick a model with PORTAL_AI_MODEL=gpt-6.2-astra; defaults to the app default.
+const model = isModel(process.env.PORTAL_AI_MODEL) ? process.env.PORTAL_AI_MODEL : DEFAULT_MODEL;
+let total = 0;
 
 const property = {
   name: "Maple House",
@@ -29,7 +33,10 @@ const r = (body: string, images: { mime: string; base64: string }[] = []) => ({ 
 const a = (body: string) => ({ author_kind: "assistant", author_name: "Assistant", body, images: [] });
 
 const run = async (name: string, messages: Parameters<typeof generateTurn>[0]["messages"]) => {
-  const t = await generateTurn({ property, guidance, messages });
+  const { turn, usage } = await generateTurn({ model, property, guidance, messages });
+  assert.ok(turn, "model output parsed");
+  const t = turn;
+  total += costUsd(model, usage);
   console.log(`\n[${name}] urgency=${t.urgency} staff=${t.needs_staff} (${t.staff_reason})\n  reply: ${t.reply}\n  summary: ${t.summary}\n  action: ${t.recommended_action}`);
   return t;
 };
@@ -53,4 +60,4 @@ assert.ok(t.needs_staff || t.reply.includes("?"));
 t = await run("d human", [r("can I talk to a real person")]);
 assert.equal(t.needs_staff, true);
 
-console.log("\nall scenarios passed");
+console.log(`\nall scenarios passed on ${model}, total cost ${usd(total)}`);

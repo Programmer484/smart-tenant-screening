@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { button, Card, EmptyState, Notice, Page, PageHeader, StatusBadge, timeAgo, UrgencyBadge } from "./ui";
 import ReportForm from "./report-form";
 
 type Tenancy = {
@@ -24,49 +25,58 @@ export default async function Home() {
       .select("*", { count: "exact", head: true }).eq("user_id", user.id).is("revoked_at", null);
     if (count) redirect("/inbox");
     return (
-      <main className="mx-auto max-w-xl p-4">
-        <p className="text-sm">You&apos;re not enrolled in the portal yet. Ask your property manager for an invitation.</p>
-        <Link href="/owner" className="mt-3 inline-block text-sm font-medium text-teal-800 hover:underline">Set up a property</Link>
-      </main>
+      <Page narrow>
+        <PageHeader title="Welcome" description="Report and track problems in your home." />
+        <EmptyState title="You're not set up yet"
+          body="You need an invitation from your property manager to use this portal. Ask them to send one to your email."
+          action={<Link href="/owner" className={button.secondary}>Set up a property</Link>} />
+      </Page>
     );
   }
 
   const { data: issues } = await db.from("issues")
-    .select("id, tenancy_id, title, resolution, responder, updated_at").order("updated_at", { ascending: false });
+    .select("id, tenancy_id, title, resolution, responder, urgency, updated_at").order("updated_at", { ascending: false });
 
   return (
-    <main className="mx-auto max-w-xl space-y-8 p-4">
+    <Page narrow>
       {tenancies.map((t) => {
         const p = t.units.properties;
+        const mine = (issues ?? []).filter((i) => i.tenancy_id === t.id);
+        const list = [...mine.filter((i) => i.resolution !== "resolved"), ...mine.filter((i) => i.resolution === "resolved")];
         return (
-          <section key={t.id} className="space-y-4">
-            <div>
-              <h1 className="text-xl font-semibold">{p.name}</h1>
-              <p className="text-sm text-[#1a2e2a]/60">{p.address} · Unit {t.units.label}</p>
-            </div>
-            {p.resident_info && <p className="whitespace-pre-wrap text-sm">{p.resident_info}</p>}
-            {p.urgent_contact && (
-              <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">
-                <p className="font-semibold">Urgent problems</p>
-                <p className="whitespace-pre-wrap">{p.urgent_contact}</p>
-              </div>
+          <div key={t.id} className="space-y-6">
+            <PageHeader title={p.name} description={`Unit ${t.units.label} · ${p.address}`} />
+            <Card title="Report a problem"><ReportForm tenancyId={t.id} /></Card>
+
+            <section className="space-y-2">
+              <h2 className="text-base font-semibold">Your reports</h2>
+              {!list.length ? (
+                <EmptyState title="No reports yet" body="Use the form above when something needs fixing." />
+              ) : (
+                <ul className="space-y-2">
+                  {list.map((i) => (
+                    <li key={i.id}>
+                      <Link href={`/issues/${i.id}`} className="block rounded-xl border border-black/10 bg-white p-4 hover:border-teal-800/30">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium">{i.title}</span>
+                          <UrgencyBadge value={i.urgency} />
+                          <span className="ml-auto"><StatusBadge issue={i} forStaff={false} /></span>
+                        </div>
+                        <p className="mt-1 text-xs text-ink/60">Updated {timeAgo(i.updated_at)}</p>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            {p.urgent_contact && <Notice tone="red" title="Emergencies">{p.urgent_contact}</Notice>}
+            {p.resident_info && (
+              <Card title="About your building"><p className="whitespace-pre-wrap text-sm">{p.resident_info}</p></Card>
             )}
-            <ReportForm tenancyId={t.id} />
-            <ul className="divide-y divide-black/10 rounded-lg border border-black/10 bg-white">
-              {(issues ?? []).filter((i) => i.tenancy_id === t.id).map((i) => (
-                <li key={i.id}>
-                  <Link href={`/issues/${i.id}`} className="flex items-center justify-between gap-3 px-4 py-3 text-sm hover:bg-black/[0.02]">
-                    <span className="font-medium">{i.title}</span>
-                    <span className="shrink-0 text-xs text-[#1a2e2a]/60">
-                      {i.resolution === "resolved" ? "Resolved" : "Open"} · {new Date(i.updated_at).toLocaleString()}
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </section>
+          </div>
         );
       })}
-    </main>
+    </Page>
   );
 }

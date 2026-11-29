@@ -1,11 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
 export default function LoginPage() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -38,8 +36,8 @@ export default function LoginPage() {
 
       // If Supabase returned a session, we're good (email confirm disabled)
       if (data.session) {
-        router.push(destination);
-        router.refresh();
+        // Full page load: push()+refresh() races and can leave the login page stuck.
+        window.location.assign(destination);
         return;
       }
       // Otherwise email confirmation is required
@@ -56,8 +54,8 @@ export default function LoginPage() {
         return;
       }
       if (error) { setError(error.message); setLoading(false); return; }
-      router.push(destination);
-      router.refresh();
+      // Full page load: push()+refresh() races and can leave the login page stuck.
+      window.location.assign(destination);
     }
   }
 

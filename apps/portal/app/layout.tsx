@@ -3,6 +3,7 @@ import Link from "next/link";
 import "./globals.css";
 import { createClient } from "@/lib/supabase/server";
 import { hasProduct, PRODUCT_URL } from "@smart-tenant/supabase/products";
+import { NavLink } from "./ui-client";
 
 export const metadata: Metadata = {
   title: "Tenant Portal",
@@ -22,25 +23,33 @@ export default async function RootLayout({
   if (user && user.user_metadata?.last_product !== "portal") {
     await supabase.auth.updateUser({ data: { last_product: "portal" } });
   }
-  const link = "text-sm text-[#1a2e2a]/70 hover:text-[#1a2e2a]";
+  const quiet = "rounded-md px-3 py-1.5 text-sm text-ink/70 hover:bg-black/5 hover:text-ink";
 
   return (
     <html lang="en">
-      <body className="min-h-screen bg-[#f7f9f8] text-[#1a2e2a] antialiased">
-        <header className="flex items-center gap-4 border-b border-black/10 bg-white px-4 py-2.5">
-          <Link href="/" className="mr-auto text-sm font-semibold">Tenant Portal</Link>
-          {user && staff && <Link href="/inbox" className={link}>Inbox</Link>}
-          {user && staff && <Link href="/owner" className={link}>Properties</Link>}
-          {user && canUseScreening && (
-            <form action="/switch" method="post">
-              <button className={link}>Switch to Tenant Screening</button>
-            </form>
-          )}
-          {user && (
-            <form action="/auth/signout" method="post">
-              <button className={link}>Sign out</button>
-            </form>
-          )}
+      <body className="min-h-screen bg-canvas text-ink antialiased">
+        <header className="border-b border-black/10 bg-white">
+          <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-1 px-4 py-2">
+            <Link href="/" className="mr-3 flex items-center gap-2 text-sm font-semibold">
+              <span className="flex h-7 w-7 items-center justify-center rounded-md bg-teal-800 text-xs font-bold text-white">TP</span>
+              Tenant Portal
+            </Link>
+            {staff && <NavLink href="/inbox">Inbox</NavLink>}
+            {staff && <NavLink href="/owner">Properties</NavLink>}
+            {user && (
+              <div className="ml-auto flex items-center gap-1">
+                <span className="hidden max-w-48 truncate px-2 text-xs text-ink/50 sm:inline" title={user.email}>{user.email}</span>
+                {canUseScreening && (
+                  <form action="/switch" method="post">
+                    <button className={quiet} title="Switch to Tenant Screening">Screening ↗</button>
+                  </form>
+                )}
+                <form action="/auth/signout" method="post">
+                  <button className={quiet}>Sign out</button>
+                </form>
+              </div>
+            )}
+          </div>
         </header>
         {children}
       </body>

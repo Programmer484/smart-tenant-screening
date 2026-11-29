@@ -1,1 +1,7 @@
 @import "tailwindcss";
+
+/* Design tokens: use bg-canvas / text-ink (with /opacity) instead of hex values. */
+@theme {
+  --color-ink: #1a2e2a;
+  --color-canvas: #f7f9f8;
+}

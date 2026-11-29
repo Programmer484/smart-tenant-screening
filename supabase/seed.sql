@@ -33,11 +33,10 @@ insert into portal.properties (id, name, address, resident_info, urgent_contact,
   ('00000000-0000-0000-0000-00000000c002', 'Elm Court', '40 Elm Ave', '', '',
    '00000000-0000-0000-0000-0000000000a4');
 
-insert into portal.property_staff (property_id, assistant_guidance, staff_notes) values
+insert into portal.property_staff (property_id, assistant_guidance) values
   ('00000000-0000-0000-0000-00000000c001',
-   'Preferred plumber: Rapid Plumbing (staff will book). Water shutoff valves are under each kitchen sink; main shutoff is in the basement next to the laundry room. Residents may reset tripped breakers themselves. Never promise a visit time or a payment — staff authorise all dispatch and spending.',
-   'Unit 2B owner has asked for quotes over $500 to be approved by phone.'),
-  ('00000000-0000-0000-0000-00000000c002', '', '');
+   'Preferred plumber: Rapid Plumbing (staff will book). Water shutoff valves are under each kitchen sink; main shutoff is in the basement next to the laundry room. Residents may reset tripped breakers themselves. Never promise a visit time or a payment — staff authorise all dispatch and spending.'),
+  ('00000000-0000-0000-0000-00000000c002', '');
 
 insert into portal.units (id, property_id, label) values
   ('00000000-0000-0000-0000-00000000d001', '00000000-0000-0000-0000-00000000c001', '1A'),

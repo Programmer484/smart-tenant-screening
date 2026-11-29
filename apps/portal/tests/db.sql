@@ -90,6 +90,30 @@ reset role;
 select pg_temp.check((select responder = 'waiting_staff' and urgency = 'high' from portal.issues
   where id = (select v::uuid from t where k = 'issue')), 'escalation recorded');
 
+-- Private notes are per issue and staff-only; costs are owner-only.
+select pg_temp.act('00000000-0000-0000-0000-0000000000a2');
+set local role authenticated;
+select portal.add_issue_note((select v::uuid from t where k = 'issue'), 'Approve quotes over $500 by phone');
+select pg_temp.check((select count(*) from portal.issue_notes) = 1, 'manager adds and reads a private note');
+select pg_temp.check((select count(*) from portal.ai_usage) = 0, 'managers cannot see costs');
+reset role;
+insert into portal.ai_usage (property_id, issue_id, model, input_tokens, output_tokens, cost_usd)
+values ('00000000-0000-0000-0000-00000000c001', (select v::uuid from t where k = 'issue'), 'gpt-6.2-sol', 1000, 100, 0.003);
+select pg_temp.act('00000000-0000-0000-0000-0000000000b1');
+set local role authenticated;
+select pg_temp.check((select count(*) from portal.issue_notes) = 0, 'resident cannot read private notes');
+select pg_temp.fails(format($q$select portal.add_issue_note(%L, 'x')$q$, (select v from t where k = 'issue')), 'resident cannot add a private note');
+select pg_temp.check((select count(*) from portal.ai_usage) = 0, 'resident cannot see costs');
+reset role;
+select pg_temp.act('00000000-0000-0000-0000-0000000000a4');
+set local role authenticated;
+select pg_temp.fails(format($q$select portal.add_issue_note(%L, 'x')$q$, (select v from t where k = 'issue')), 'unrelated manager cannot add a note');
+reset role;
+select pg_temp.act('00000000-0000-0000-0000-0000000000a1');
+set local role authenticated;
+select pg_temp.check((select count(*) from portal.ai_usage) = 1, 'owner sees costs');
+reset role;
+
 -- Invitations: bound to the recipient email, retry-safe, expiring.
 insert into auth.users (instance_id, id, aud, role, email, email_confirmed_at, confirmation_token, recovery_token, email_change_token_new, email_change)
 values ('00000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-0000000000b3', 'authenticated', 'authenticated',
@@ -141,6 +165,18 @@ select pg_temp.act('00000000-0000-0000-0000-0000000000b1');
 set local role authenticated;
 select pg_temp.check((select count(*) from portal.issues) = 0, 'ended tenancy loses the thread');
 reset role;
+
+-- Deleting a property: managers can't, the owner can, and it takes the issues with it.
+select pg_temp.act('00000000-0000-0000-0000-0000000000a2');
+set local role authenticated;
+select pg_temp.fails($q$select portal.delete_property('00000000-0000-0000-0000-00000000c001')$q$, 'managers cannot delete a property');
+reset role;
+select pg_temp.act('00000000-0000-0000-0000-0000000000a1');
+set local role authenticated;
+select portal.delete_property('00000000-0000-0000-0000-00000000c001');
+select pg_temp.check((select count(*) from portal.properties where id = '00000000-0000-0000-0000-00000000c001') = 0, 'owner deletes the property');
+reset role;
+select pg_temp.check((select count(*) from portal.issues where property_id = '00000000-0000-0000-0000-00000000c001') = 0, 'its issues are gone');
 
 set local role anon;
 select pg_temp.fails('select * from portal.issues', 'anon has no access');

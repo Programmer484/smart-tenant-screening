@@ -1,3 +1,5 @@
+import { costUsd, DEFAULT_MODEL, isModel, type ModelId, type Usage } from "./models.ts";
+
 type Image = { mime: string; base64: string };
 type Msg = { author_kind: string; author_name: string; body: string; images: Image[] };
 export type Turn = {
@@ -45,11 +47,13 @@ const schema = {
   },
 };
 
+/** One model call. Returns the usage even when the output can't be parsed, so every call is costed. */
 export async function generateTurn(input: {
+  model: ModelId;
   property: { name: string; resident_info: string; urgent_contact: string };
   guidance: string;
   messages: Msg[];
-}): Promise<Turn> {
+}): Promise<{ turn: Turn | null; usage: Usage }> {
   const { property: p } = input;
   const system = SYSTEM.replace("{NAME}", () => p.name)
     .replace("{INFO}", () => p.resident_info || "(none)")
@@ -60,7 +64,7 @@ export async function generateTurn(input: {
     headers: { "content-type": "application/json", authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
     signal: AbortSignal.timeout(60_000),
     body: JSON.stringify({
-      model: process.env.PORTAL_AI_MODEL || "gpt-5.5",
+      model: input.model,
       instructions: system,
       input: input.messages.map((m) => ({
         role: "user", // ponytail: one user turn per message; author is labelled in the text
@@ -74,10 +78,17 @@ export async function generateTurn(input: {
   });
   if (!res.ok) throw new Error(`openai ${res.status}: ${(await res.text()).slice(0, 500)}`);
   const data = await res.json();
+  const usage: Usage = {
+    input_tokens: data.usage?.input_tokens ?? 0,
+    cached_input_tokens: data.usage?.input_tokens_details?.cached_tokens ?? 0,
+    output_tokens: data.usage?.output_tokens ?? 0,
+  };
   const text = data.output
     ?.flatMap((o: { content?: { type: string; text: string }[] }) => o.content ?? [])
     .find((c: { type: string }) => c.type === "output_text")?.text;
-  return JSON.parse(text);
+  let turn: Turn | null = null;
+  try { turn = JSON.parse(text); } catch { /* recorded as a failed call below */ }
+  return { turn, usage };
 }
 
 export async function runTriage(issueId: string, version: number): Promise<void> {
@@ -91,7 +102,7 @@ export async function runTriage(issueId: string, version: number): Promise<void>
 
     const [{ data: property }, { data: staff }, { data: msgs }] = await Promise.all([
       portal.from("properties").select("name, resident_info, urgent_contact").eq("id", issue.property_id).single(),
-      portal.from("property_staff").select("assistant_guidance").eq("property_id", issue.property_id).maybeSingle(),
+      portal.from("property_staff").select("assistant_guidance, assistant_model").eq("property_id", issue.property_id).maybeSingle(),
       portal.from("messages").select("author_kind, author_name, body, attachments(path)").eq("issue_id", issueId).order("seq"),
     ]);
     if (!property || !msgs) throw new Error("load failed");
@@ -111,7 +122,12 @@ export async function runTriage(issueId: string, version: number): Promise<void>
       messages.unshift({ author_kind: m.author_kind, author_name: m.author_name, body: m.body, images });
     }
 
-    const t = await generateTurn({ property, guidance: staff?.assistant_guidance ?? "", messages });
+    const model = isModel(staff?.assistant_model) ? staff.assistant_model : DEFAULT_MODEL;
+    const { turn: t, usage } = await generateTurn({ model, property, guidance: staff?.assistant_guidance ?? "", messages });
+    await portal.from("ai_usage").insert({
+      property_id: issue.property_id, issue_id: issueId, model, ...usage, cost_usd: costUsd(model, usage), ok: !!t,
+    });
+    if (!t) throw new Error("model returned unparseable output");
     await portal.rpc("publish_assistant_turn", {
       p_issue: issueId, p_version: version, p_body: t.reply, p_summary: t.summary, p_urgency: t.urgency,
       p_action: t.recommended_action, p_needs_staff: t.needs_staff, p_reason: t.staff_reason,
