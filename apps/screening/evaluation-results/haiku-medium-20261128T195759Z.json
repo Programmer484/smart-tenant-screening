@@ -1,0 +1,3824 @@
+{
+  "model": "claude-haiku-5-5",
+  "effort": "medium",
+  "runs": 1,
+  "judgeEnabled": false,
+  "spent": 0.010531134999999999,
+  "steps": [
+    {
+      "run": 1,
+      "scenarioName": "Co-signer contact details",
+      "prompt": "If they make under $3,000 a month, I need a co-signer’s name.",
+      "requirements": [
+        "Use the existing monthly income answer. Exactly $3,000 skips the co-signer question."
+      ],
+      "before": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      },
+      "scenario": "cosigner-details",
+      "step": 0,
+      "error": "fetch failed",
+      "seconds": 10.531,
+      "usd": 0,
+      "after": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "scenarioName": "Co-signer contact details",
+      "prompt": "I’ll need the co-signer’s email too.",
+      "requirements": [
+        "Collect both the name and email only when a co-signer is needed."
+      ],
+      "before": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      },
+      "proposal": {
+        "newFields": [],
+        "fieldUpdates": [],
+        "deletedFieldIds": [],
+        "questions": [],
+        "deletedQuestionIds": [],
+        "deletedVariableIds": []
+      },
+      "scenario": "cosigner-details",
+      "step": 1,
+      "seconds": 11.344,
+      "usd": 0.002231045,
+      "after": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "scenarioName": "Co-signer contact details",
+      "prompt": "Make the cutoff $3,500.",
+      "requirements": [
+        "At $3,200 collect both details; at $3,500 skip both."
+      ],
+      "before": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      },
+      "proposal": {
+        "newFields": [],
+        "fieldUpdates": [],
+        "deletedFieldIds": [],
+        "questions": [
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": [
+              {
+                "id": "b_income_below_min",
+                "condition": {
+                  "fieldId": "monthly_income",
+                  "operator": "<",
+                  "value": "{{min_income}}"
+                },
+                "outcome": "reject",
+                "subQuestions": [],
+                "customMessage": "Unfortunately, your monthly income does not meet our minimum requirement of $3,500."
+              }
+            ]
+          }
+        ],
+        "deletedQuestionIds": [],
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          },
+          {
+            "id": "min_income",
+            "label": "Minimum income",
+            "value": "3500",
+            "value_kind": "number"
+          }
+        ],
+        "deletedVariableIds": [],
+        "acceptanceChecks": [
+          {
+            "note": "Income above the $3,500 cutoff should pass screening.",
+            "answers": {
+              "has_pets": "false",
+              "monthly_income": "4000",
+              "smokes": "false"
+            },
+            "expect": "qualified",
+            "passed": true
+          },
+          {
+            "note": "Income below the $3,500 cutoff should be rejected at the income question.",
+            "answers": {
+              "has_pets": "false",
+              "monthly_income": "3000"
+            },
+            "expect": "rejected",
+            "passed": true
+          },
+          {
+            "note": "Income exactly at the cutoff is not below it, so it should pass.",
+            "answers": {
+              "has_pets": "false",
+              "monthly_income": "3500",
+              "smokes": "false"
+            },
+            "expect": "qualified",
+            "passed": true
+          }
+        ]
+      },
+      "scenario": "cosigner-details",
+      "step": 2,
+      "seconds": 6.082,
+      "usd": 0.00092398,
+      "after": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": [
+              {
+                "id": "b_income_below_min",
+                "condition": {
+                  "fieldId": "monthly_income",
+                  "operator": "<",
+                  "value": "{{min_income}}"
+                },
+                "outcome": "reject",
+                "subQuestions": [],
+                "customMessage": "Unfortunately, your monthly income does not meet our minimum requirement of $3,500."
+              }
+            ]
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          },
+          {
+            "id": "min_income",
+            "label": "Minimum income",
+            "value": "3500",
+            "value_kind": "number"
+          }
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "scenarioName": "Parking waitlist",
+      "prompt": "One parking spot comes with the unit. I keep a waitlist for anyone who needs a second spot.",
+      "requirements": [
+        "Find out how many spots the applicant needs.",
+        "Offer the waitlist only to someone needing extra parking. Joining is optional."
+      ],
+      "before": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      },
+      "scenario": "parking-waitlist",
+      "step": 0,
+      "error": "fetch failed",
+      "seconds": 10.532,
+      "usd": 0,
+      "after": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "scenarioName": "Minimum lease length",
+      "prompt": "I’m looking for someone who can sign for at least a year.",
+      "requirements": [
+        "A 12-month lease meets the minimum; a shorter commitment does not."
+      ],
+      "before": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      },
+      "scenario": "lease-length",
+      "step": 0,
+      "error": "fetch failed",
+      "seconds": 10.523,
+      "usd": 0,
+      "after": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "scenarioName": "Minimum lease length",
+      "prompt": "Six months works for me now.",
+      "requirements": [
+        "Six months meets the revised minimum; five does not. Reuse the original lease-length answer."
+      ],
+      "before": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      },
+      "proposal": {
+        "newFields": [
+          {
+            "id": "lease_months",
+            "label": "Lease length",
+            "value_kind": "number"
+          }
+        ],
+        "fieldUpdates": [],
+        "deletedFieldIds": [],
+        "questions": [
+          {
+            "id": "q_lease_length",
+            "text": "How many months would you like to lease for?",
+            "fieldIds": [
+              "lease_months"
+            ],
+            "sort_order": 3,
+            "branches": [
+              {
+                "id": "b_lease_not_six",
+                "condition": {
+                  "fieldId": "lease_months",
+                  "operator": "!=",
+                  "value": "{{lease_term}}"
+                },
+                "outcome": "reject",
+                "subQuestions": [],
+                "customMessage": "We are currently only offering six-month leases."
+              }
+            ]
+          }
+        ],
+        "deletedQuestionIds": [],
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          },
+          {
+            "id": "lease_term",
+            "label": "Lease term",
+            "value": "6",
+            "value_kind": "number"
+          }
+        ],
+        "deletedVariableIds": [],
+        "acceptanceChecks": [
+          {
+            "note": "The landlord now accepts a six-month lease, so a six-month applicant should pass.",
+            "answers": {
+              "has_pets": "false",
+              "monthly_income": "5000",
+              "smokes": "false",
+              "lease_months": "6"
+            },
+            "expect": "qualified",
+            "passed": true
+          },
+          {
+            "note": "A lease term other than the accepted six months should trigger the reject branch.",
+            "answers": {
+              "has_pets": "false",
+              "monthly_income": "5000",
+              "smokes": "false",
+              "lease_months": "12"
+            },
+            "expect": "rejected",
+            "passed": true
+          }
+        ]
+      },
+      "scenario": "lease-length",
+      "step": 1,
+      "seconds": 12.704,
+      "usd": 0.0021002,
+      "after": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "lease_months",
+            "label": "Lease length",
+            "value_kind": "number"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          },
+          {
+            "id": "q_lease_length",
+            "text": "How many months would you like to lease for?",
+            "fieldIds": [
+              "lease_months"
+            ],
+            "sort_order": 3,
+            "branches": [
+              {
+                "id": "b_lease_not_six",
+                "condition": {
+                  "fieldId": "lease_months",
+                  "operator": "!=",
+                  "value": "{{lease_term}}"
+                },
+                "outcome": "reject",
+                "subQuestions": [],
+                "customMessage": "We are currently only offering six-month leases."
+              }
+            ]
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          },
+          {
+            "id": "lease_term",
+            "label": "Lease term",
+            "value": "6",
+            "value_kind": "number"
+          }
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "scenarioName": "Revised move-in date",
+      "prompt": "Move-in has to be within 30 days after the unit’s available. If their date doesn’t work, I’m happy to take another date.",
+      "requirements": [
+        "The availability date through 30 days later is inclusive and follows the property’s saved availability date.",
+        "For an out-of-window date, give the applicant a chance to supply a replacement. The follow-up recaptures the original date field.",
+        "Use the replacement to check the window. An in-window date needs no further date question; an out-of-window replacement does not satisfy the rule."
+      ],
+      "before": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      },
+      "scenario": "move-in-recapture",
+      "step": 0,
+      "error": "fetch failed",
+      "seconds": 10.519,
+      "usd": 0,
+      "after": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "scenarioName": "Missing landlord reference",
+      "prompt": "I’d like a landlord reference, or a reason they can’t give one.",
+      "requirements": [
+        "Having a reference skips the explanation.",
+        "A missing reference alone does not reject the applicant."
+      ],
+      "before": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      },
+      "scenario": "boolean_not_equals",
+      "step": 0,
+      "error": "fetch failed",
+      "seconds": 10.518,
+      "usd": 0,
+      "after": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "scenarioName": "Household headcount",
+      "prompt": "I need the total number of people who’d live here, including the applicant.",
+      "requirements": [
+        "One question collects the total headcount as a number, including the applicant.",
+        "The edit adds no relationship or age questions and no screening decision."
+      ],
+      "before": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      },
+      "scenario": "household-headcount",
+      "step": 0,
+      "error": "fetch failed",
+      "seconds": 10.517,
+      "usd": 0,
+      "after": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "scenarioName": "Change the income minimum, then drop it",
+      "prompt": "Applicants need to earn at least $3,000 a month, and I want them to know the minimum.",
+      "requirements": [
+        "The income question and the cutoff both use the minimum saved for this property.",
+        "An income equal to the minimum qualifies on this rule."
+      ],
+      "before": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      },
+      "scenario": "variable-lifecycle",
+      "step": 0,
+      "error": "fetch failed",
+      "seconds": 10.514,
+      "usd": 0,
+      "after": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "scenarioName": "Change the income minimum, then drop it",
+      "prompt": "Raise the minimum to $3,500.",
+      "requirements": [
+        "Only the saved income minimum changes. The existing question and rule still use it.",
+        "The separate availability date stays unchanged."
+      ],
+      "before": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      },
+      "proposal": {
+        "newFields": [],
+        "fieldUpdates": [],
+        "deletedFieldIds": [],
+        "questions": [
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": [
+              {
+                "id": "b_income_min",
+                "condition": {
+                  "fieldId": "monthly_income",
+                  "operator": "<",
+                  "value": "{{min_income}}"
+                },
+                "outcome": "reject",
+                "subQuestions": [],
+                "customMessage": "Your monthly income does not meet the minimum requirement for this property."
+              }
+            ]
+          }
+        ],
+        "deletedQuestionIds": [],
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          },
+          {
+            "id": "min_income",
+            "label": "Minimum income",
+            "value": "3500",
+            "value_kind": "number"
+          }
+        ],
+        "deletedVariableIds": [],
+        "acceptanceChecks": [
+          {
+            "note": "Monthly income just below the new $3,500 minimum should be rejected.",
+            "answers": {
+              "has_pets": "false",
+              "monthly_income": "3499",
+              "smokes": "false"
+            },
+            "expect": "rejected",
+            "passed": true
+          },
+          {
+            "note": "Monthly income exactly at the $3,500 minimum should pass since the reject rule is strictly less than.",
+            "answers": {
+              "has_pets": "false",
+              "monthly_income": "3500",
+              "smokes": "false"
+            },
+            "expect": "qualified",
+            "passed": true
+          }
+        ]
+      },
+      "scenario": "variable-lifecycle",
+      "step": 1,
+      "seconds": 8.114,
+      "usd": 0.0016556250000000002,
+      "after": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": [
+              {
+                "id": "b_income_min",
+                "condition": {
+                  "fieldId": "monthly_income",
+                  "operator": "<",
+                  "value": "{{min_income}}"
+                },
+                "outcome": "reject",
+                "subQuestions": [],
+                "customMessage": "Your monthly income does not meet the minimum requirement for this property."
+              }
+            ]
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          },
+          {
+            "id": "min_income",
+            "label": "Minimum income",
+            "value": "3500",
+            "value_kind": "number"
+          }
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "scenarioName": "Change the income minimum, then drop it",
+      "prompt": "I still want to know their income, but there’s no minimum anymore.",
+      "requirements": [
+        "The old minimum is removed from the property, the question, and its rules.",
+        "The original income question still collects income, and low income no longer causes rejection."
+      ],
+      "before": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": [
+              {
+                "id": "b_income_min",
+                "condition": {
+                  "fieldId": "monthly_income",
+                  "operator": "<",
+                  "value": "{{min_income}}"
+                },
+                "outcome": "reject",
+                "subQuestions": [],
+                "customMessage": "Your monthly income does not meet the minimum requirement for this property."
+              }
+            ]
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          },
+          {
+            "id": "min_income",
+            "label": "Minimum income",
+            "value": "3500",
+            "value_kind": "number"
+          }
+        ]
+      },
+      "proposal": {
+        "newFields": [],
+        "fieldUpdates": [],
+        "deletedFieldIds": [],
+        "questions": [
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          }
+        ],
+        "deletedQuestionIds": [],
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ],
+        "deletedVariableIds": [
+          "min_income"
+        ],
+        "acceptanceChecks": [
+          {
+            "note": "With the minimum removed, a low reported income should no longer cause rejection.",
+            "answers": {
+              "has_pets": "false",
+              "monthly_income": "500",
+              "smokes": "false"
+            },
+            "expect": "qualified",
+            "passed": true
+          }
+        ]
+      },
+      "scenario": "variable-lifecycle",
+      "step": 2,
+      "seconds": 4.325,
+      "usd": 0.00063328,
+      "after": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "scenarioName": "Extend a field’s existing choices",
+      "prompt": "I’d like to know whether they prefer email or a phone call.",
+      "requirements": [
+        "Contact method is stored as one choice field."
+      ],
+      "before": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      },
+      "scenario": "enum-extension",
+      "step": 0,
+      "error": "fetch failed",
+      "seconds": 10.511,
+      "usd": 0,
+      "after": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "scenarioName": "Extend a field’s existing choices",
+      "prompt": "Texting works too.",
+      "requirements": [
+        "Previously saved Email and Phone answers are still valid.",
+        "The original question still points to the same field."
+      ],
+      "before": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      },
+      "proposal": {
+        "newFields": [],
+        "fieldUpdates": [],
+        "deletedFieldIds": [],
+        "questions": [],
+        "deletedQuestionIds": [],
+        "deletedVariableIds": [],
+        "aiInstructions": {
+          "style": "Casual, concise, and text-message friendly. Keep each message short, as if texting. Applicants may reply by text."
+        }
+      },
+      "scenario": "enum-extension",
+      "step": 1,
+      "seconds": 9.315,
+      "usd": 0.001643055,
+      "after": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "Casual, concise, and text-message friendly. Keep each message short, as if texting. Applicants may reply by text.",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "scenarioName": "Update booking and chat settings",
+      "prompt": "My new viewing link is https://example.com/new-viewings. People who qualify can send five more messages.",
+      "requirements": [
+        "The unit-tour URL stays unchanged.",
+        "The off-topic limit stays at three."
+      ],
+      "before": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      },
+      "scenario": "property-settings",
+      "step": 0,
+      "error": "fetch failed",
+      "seconds": 10.508,
+      "usd": 0,
+      "after": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      }
+    },
+    {
+      "run": 1,
+      "scenarioName": "Update booking and chat settings",
+      "prompt": "I like warm, concise replies.",
+      "requirements": [
+        "The updated booking link survives.",
+        "Qualified applicants still get five follow-up messages."
+      ],
+      "before": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      },
+      "proposal": {
+        "newFields": [],
+        "fieldUpdates": [],
+        "deletedFieldIds": [],
+        "questions": [],
+        "deletedQuestionIds": [],
+        "deletedVariableIds": [],
+        "aiInstructions": {
+          "style": "Warm and concise. Keep replies brief, friendly, and easy to scan."
+        }
+      },
+      "scenario": "property-settings",
+      "step": 1,
+      "seconds": 6.172,
+      "usd": 0.00134395,
+      "after": {
+        "fields": [
+          {
+            "id": "has_pets",
+            "label": "Do you have any pets?",
+            "value_kind": "boolean"
+          },
+          {
+            "id": "pet_type",
+            "label": "What type of pet(s)?",
+            "value_kind": "text"
+          },
+          {
+            "id": "pet_count",
+            "label": "How many pets?",
+            "value_kind": "number"
+          },
+          {
+            "id": "monthly_income",
+            "label": "Monthly income",
+            "value_kind": "number"
+          },
+          {
+            "id": "smokes",
+            "label": "Smokes",
+            "value_kind": "boolean"
+          }
+        ],
+        "questions": [
+          {
+            "id": "q_pets",
+            "text": "Do you have any pets?",
+            "fieldIds": [
+              "has_pets"
+            ],
+            "sort_order": 0,
+            "branches": [
+              {
+                "id": "b_pets_yes",
+                "condition": {
+                  "fieldId": "has_pets",
+                  "operator": "==",
+                  "value": "true"
+                },
+                "outcome": "followups",
+                "subQuestions": [
+                  {
+                    "id": "q_pet_details",
+                    "text": "Please tell us the type and number of pets.",
+                    "fieldIds": [
+                      "pet_type",
+                      "pet_count"
+                    ],
+                    "sort_order": 0,
+                    "branches": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q_income",
+            "text": "What is your monthly income?",
+            "fieldIds": [
+              "monthly_income"
+            ],
+            "sort_order": 1,
+            "branches": []
+          },
+          {
+            "id": "q_smoking",
+            "text": "Do you smoke?",
+            "fieldIds": [
+              "smokes"
+            ],
+            "sort_order": 2,
+            "branches": []
+          }
+        ],
+        "links": {
+          "videoUrl": "https://example.com/unit-tour",
+          "bookingUrl": "https://example.com/viewings"
+        },
+        "aiInstructions": {
+          "style": "Warm and concise. Keep replies brief, friendly, and easy to scan.",
+          "examples": [],
+          "offTopicLimit": 3,
+          "qualifiedFollowUps": 3,
+          "rejectionPrompt": "Let the applicant know they don't meet the requirement, state the reason, and close the conversation.",
+          "greetingWithName": "",
+          "greetingWithoutName": ""
+        },
+        "variables": [
+          {
+            "id": "availability_date",
+            "label": "Availability date",
+            "value_kind": "date",
+            "value": "2027-04-01"
+          }
+        ]
+      }
+    }
+  ]
+}
