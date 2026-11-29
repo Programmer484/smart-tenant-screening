@@ -35,7 +35,20 @@ insert into portal.properties (id, name, address, resident_info, urgent_contact,
 
 insert into portal.property_staff (property_id, assistant_guidance) values
   ('00000000-0000-0000-0000-00000000c001',
-   'Preferred plumber: Rapid Plumbing (staff will book). Water shutoff valves are under each kitchen sink; main shutoff is in the basement next to the laundry room. Residents may reset tripped breakers themselves. Never promise a visit time or a payment — staff authorise all dispatch and spending.'),
+   'Residents may do themselves:
+- Reset a tripped breaker or an outlet with TEST/RESET buttons
+- Replace light bulbs, and thermostat or smoke alarm batteries
+- Close the shutoff valve under a sink or toilet to stop a leak
+
+Where things are:
+- Breaker panel: hallway closet of each unit
+- Water shutoffs: under each kitchen sink; main shutoff in the basement next to the laundry room
+- Water heater: kitchen closet; residents should not touch it
+
+Preferred trades (staff book them):
+- Plumber: Rapid Plumbing
+
+Staff approve all visits and spending. Never promise a visit time or a payment.'),
   ('00000000-0000-0000-0000-00000000c002', '');
 
 insert into portal.units (id, property_id, label) values

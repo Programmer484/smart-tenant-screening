@@ -8,6 +8,24 @@ import { MODELS } from "@/lib/models.ts";
 import { addUnit, createInvite, deleteProperty, endTenancy, removeManager, revokeInvite, updateAssistant, updateDetails } from "./actions";
 import { CopyLink } from "./copy-link";
 
+// Prefilled when a property has no guidance yet; only saved once the owner hits Save.
+// ponytail: a rough starting point with a few examples, not a complete checklist
+const GUIDANCE_TEMPLATE = `Residents may do themselves:
+- Reset a tripped breaker or an outlet with TEST/RESET buttons
+- Replace light bulbs, and thermostat or smoke alarm batteries
+- Close the shutoff valve under a sink or toilet to stop a leak
+
+Where things are:
+- Breaker panel: (e.g. hallway closet)
+- Water shutoffs: (e.g. under each sink; main in the basement)
+- Water heater: (e.g. kitchen closet; residents should not touch it)
+
+Preferred trades (staff book them):
+- Plumber: (e.g. Rapid Plumbing)
+- Electrician:
+
+Staff approve all visits and spending.`;
+
 const TABS = [["people", "People"], ["units", "Units"], ["details", "Details"], ["assistant", "Assistant"], ["costs", "Costs"]] as const;
 
 function inviteStatus(i: { accepted_at: string | null; revoked_at: string | null; expires_at: string }): { label: string; tone: Tone } {
@@ -270,7 +288,7 @@ export default async function PropertyPage({ params, searchParams }: {
               </div>
             </fieldset>
             <Field label="Guidance for the assistant" hint="The assistant follows this when replying to residents: preferred trades, where shutoff valves are, what residents may fix themselves. It never promises visits or spending.">
-              <textarea name="assistant_guidance" rows={6} defaultValue={s.assistant_guidance} className={inputClass} />
+              <textarea name="assistant_guidance" rows={12} defaultValue={s.assistant_guidance || GUIDANCE_TEMPLATE} className={inputClass} />
             </Field>
             <SubmitButton pending="Saving…">Save</SubmitButton>
           </form>
