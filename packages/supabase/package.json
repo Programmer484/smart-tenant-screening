@@ -1,0 +1,19 @@
+{
+  "name": "@smart-tenant/supabase",
+  "private": true,
+  "version": "0.0.0",
+  "exports": {
+    "./client": "./client.ts",
+    "./server": "./server.ts",
+    "./service": "./service.ts",
+    "./proxy": "./proxy.ts",
+    "./products": "./products.ts"
+  },
+  "dependencies": {
+    "@supabase/ssr": "^0.9.0",
+    "@supabase/supabase-js": "^2.100.1"
+  },
+  "peerDependencies": {
+    "next": "16.2.1"
+  }
+}

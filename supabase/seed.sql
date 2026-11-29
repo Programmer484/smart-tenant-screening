@@ -58,5 +58,7 @@ insert into portal.tenancies (id, resident_id, unit_id) values
   ('00000000-0000-0000-0000-00000000e001', '00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-00000000d001'),
   ('00000000-0000-0000-0000-00000000e002', '00000000-0000-0000-0000-0000000000b2', '00000000-0000-0000-0000-00000000d002');
 
--- The landlord is an existing screening user; residents and managers are portal-only.
-insert into public.screening_access (user_id) values ('00000000-0000-0000-0000-0000000000a1');
+-- Product access: the landlord uses both products; everyone else is portal-only.
+insert into public.product_access (user_id, product)
+select id, 'portal' from auth.users
+union all select '00000000-0000-0000-0000-0000000000a1', 'screening';
