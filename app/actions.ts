@@ -5,6 +5,14 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { redirect } from "next/navigation";
 import { NAME_FIELD } from "@/lib/landlord-field";
 
+/** Remembers the chosen product (shared Supabase user metadata) and opens it. */
+export async function switchProduct(formData: FormData) {
+  const to = formData.get("to") === "portal" ? "portal" : "screening";
+  const supabase = await createClient();
+  await supabase.auth.updateUser({ data: { last_product: to } });
+  redirect(to === "portal" ? process.env.NEXT_PUBLIC_PORTAL_URL || "/" : "/");
+}
+
 export type SlugCheckResult =
   | { ok: true; available: boolean }
   | { ok: false; error: string };

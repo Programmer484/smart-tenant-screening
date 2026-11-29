@@ -1,7 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { signOut } from "@/app/actions";
+import { signOut, switchProduct } from "@/app/actions";
 
 type UsageRow = {
   id: number;
@@ -110,6 +110,21 @@ function ProfileTab({ user }: { user: User }) {
         </div>
       </div>
       
+      {process.env.NEXT_PUBLIC_PORTAL_URL && (
+        <div className="mt-8 rounded-xl border border-black/8 bg-white px-5 py-4">
+          <p className="text-sm font-medium text-[#1a2e2a]">Product</p>
+          <p className="mt-1 text-sm text-[#1a2e2a]/60">
+            You&apos;re using Tenant Screening. Sign-in opens whichever product you used last.
+          </p>
+          <form action={switchProduct} className="mt-3">
+            <input type="hidden" name="to" value="portal" />
+            <button type="submit" className="rounded-lg bg-teal-800 px-4 py-2 text-sm font-medium text-white hover:opacity-90">
+              Switch to Tenant Portal
+            </button>
+          </form>
+        </div>
+      )}
+
       <div className="mt-8 pt-8 border-t border-black/8">
         <h3 className="text-sm font-semibold text-red-600 mb-2">Danger Zone</h3>
         <p className="text-sm text-[#1a2e2a]/60 mb-4">Sign out of your account on this device.</p>

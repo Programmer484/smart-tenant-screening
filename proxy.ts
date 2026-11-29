@@ -56,6 +56,21 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
+  // Signing in is shared with the tenant portal; using screening needs explicit access.
+  if (user && !isPublic) {
+    const { data: access } = await supabase
+      .from("screening_access").select("user_id").eq("user_id", user.id).maybeSingle();
+    if (!access) {
+      if (pathname.startsWith("/api/")) {
+        return NextResponse.json({ error: "no screening access" }, { status: 403 });
+      }
+      const url = request.nextUrl.clone();
+      url.pathname = "/login";
+      url.search = "?error=no_access";
+      return NextResponse.redirect(url);
+    }
+  }
+
   return supabaseResponse;
 }
 

@@ -13,6 +13,10 @@ export default async function DashboardLayout({
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
+  // Whatever product the landlord last used is where sign-in lands next time.
+  if (user.user_metadata?.last_product !== "screening") {
+    await supabase.auth.updateUser({ data: { last_product: "screening" } });
+  }
 
   return (
     <div className="min-h-screen bg-[#f7f9f8]">
