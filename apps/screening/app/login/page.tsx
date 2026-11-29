@@ -99,7 +99,7 @@ export default function LoginPage() {
           <input type="email" required placeholder="you@example.com" value={email}
             onChange={(e) => setEmail(e.target.value)}
             className="w-full rounded-lg border border-black/10 bg-white px-4 py-2.5 text-sm text-[#1a2e2a] placeholder:text-[#1a2e2a]/40 focus:border-teal-700/40 focus:outline-none focus:ring-2 focus:ring-teal-700/20" />
-          <input type="password" required minLength={6} placeholder="Password" value={password}
+          <input type="password" required minLength={mode === "signup" ? 6 : undefined} placeholder="Password" value={password}
             onChange={(e) => setPassword(e.target.value)}
             className="w-full rounded-lg border border-black/10 bg-white px-4 py-2.5 text-sm text-[#1a2e2a] placeholder:text-[#1a2e2a]/40 focus:border-teal-700/40 focus:outline-none focus:ring-2 focus:ring-teal-700/20" />
 

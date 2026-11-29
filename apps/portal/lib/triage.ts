@@ -70,7 +70,7 @@ export async function generateTurn(input: {
         role: "user", // ponytail: one user turn per message; author is labelled in the text
         content: [
           { type: "input_text", text: `[${m.author_kind}${m.author_name ? ` ${m.author_name}` : ""}] ${m.body}` },
-          ...m.images.map((i) => ({ type: "input_image", image_url: `data:${i.mime};base64,${i.base64}` })),
+          ...m.images.map((i) => ({ type: "input_image", image_url: `data:${i.mime};base64,${i.base64}`, detail: "low" }) /* ponytail: ~230 tokens a photo vs ~14k at default; "high" (~2.9k) if fine text or hairline cracks get missed */),
         ],
       })),
       text: { format: { type: "json_schema", name: "triage", strict: true, schema } },
