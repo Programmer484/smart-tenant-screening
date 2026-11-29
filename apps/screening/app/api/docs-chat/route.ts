@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { callClaude, extractText, ClaudeApiError } from "@/lib/anthropic";
+import { callClaude, extractText, ClaudeApiError, HAIKU_MODEL } from "@/lib/anthropic";
 import { DOCS_FULL_TEXT } from "@/lib/docs-content";
 
 const SYSTEM_PROMPT = `You are a helpful support assistant for Smart Tenant Chat, an AI-powered tenant screening platform.
@@ -36,6 +36,7 @@ export async function POST(req: Request) {
 
   try {
     const response = await callClaude(key, {
+      model: HAIKU_MODEL, // help-docs Q&A, same tier the landlord assistant uses for docs questions
       system: SYSTEM_PROMPT,
       messages,
     });

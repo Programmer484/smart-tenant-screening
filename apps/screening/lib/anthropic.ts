@@ -1,5 +1,4 @@
 export const ANTHROPIC_VERSION = "2023-06-01";
-export const MODEL = "claude-opus-5-5";
 
 type CacheControl = { type: "ephemeral" };
 
@@ -28,7 +27,8 @@ export type AnthropicMessage = {
 };
 
 type CallOptions = {
-  model?: string;
+  /** Required: every call names its model (no silent default). */
+  model: string;
   system: string | SystemBlock[];
   messages: AnthropicMessage[];
   max_tokens?: number;
@@ -48,6 +48,8 @@ type CallOptions = {
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 export const HAIKU_MODEL = "claude-haiku-5-5";
+/** Only for side-by-side comparisons in eval scripts; no production path uses it. */
+export const OPUS_MODEL = "claude-opus-5-5";
 export const SONNET_MODEL = "claude-sonnet-5-5";
 
 // Model per task. The question evaluator and test runners call the same code
@@ -83,7 +85,7 @@ export const EXTRACT_EFFORT: Effort = "medium";
  * (Haiku 5.5 has none).
  */
 function buildRequest(apiKey: string, opts: CallOptions, stream: boolean) {
-  const model = opts.model ?? MODEL;
+  const model = opts.model;
   const fallback = model !== HAIKU_MODEL;
   const system: string | SystemBlock[] = opts.requiredTool
     ? [...(typeof opts.system === "string" ? [{ type: "text" as const, text: opts.system }] : opts.system),

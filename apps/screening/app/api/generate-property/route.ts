@@ -168,7 +168,7 @@ export type GeneratePropertyInput = {
 };
 
 // ---------------------------------------------------------------------------
-// Shared ops generation loop (reused by generate-fields)
+// Ops generation loop: validate → repair, shared by property generation
 // ---------------------------------------------------------------------------
 
 const MAX_REPAIR_ITERATIONS = 2;

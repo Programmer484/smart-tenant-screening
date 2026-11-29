@@ -14,7 +14,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { generatePropertyProposal } from "../app/api/generate-property/route";
 import { applyProposalToProperty, resultToProposalInput } from "../lib/apply-proposal";
-import { GENERATION_EFFORT, GENERATION_MODEL, HAIKU_MODEL, MODEL, SONNET_MODEL } from "../lib/anthropic";
+import { GENERATION_EFFORT, GENERATION_MODEL, HAIKU_MODEL, OPUS_MODEL, SONNET_MODEL } from "../lib/anthropic";
 import { computeAnthropicCost, type ModelUsage } from "../lib/pricing";
 import { questionScenarios, type Interview } from "../lib/testing/question-scenarios";
 
@@ -23,7 +23,7 @@ if (!key) { console.error("CLAUDE_API_KEY not set"); process.exit(1); }
 
 const argv = process.argv.slice(2);
 const arg = (name: string) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
-const aliases: Record<string, string> = { haiku: HAIKU_MODEL, sonnet: SONNET_MODEL, opus: MODEL };
+const aliases: Record<string, string> = { haiku: HAIKU_MODEL, sonnet: SONNET_MODEL, opus: OPUS_MODEL };
 const model = aliases[arg("model") ?? ""] ?? arg("model") ?? GENERATION_MODEL;
 const effort = arg("effort") ?? GENERATION_EFFORT;
 const runs = Number(arg("runs") ?? 1);
