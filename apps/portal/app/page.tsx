@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { button, Card, EmptyState, Notice, Page, PageHeader, StatusBadge, timeAgo, UrgencyBadge } from "./ui";
+import { button, Card, EmptyState, Page, PageHeader, StatusBadge, timeAgo, UrgencyBadge } from "./ui";
 import ReportForm from "./report-form";
 
 type Tenancy = {
   id: string;
-  units: { label: string; properties: { name: string; address: string; resident_info: string; urgent_contact: string } };
+  units: { label: string; properties: { name: string; address: string } };
 };
 
 export default async function Home() {
@@ -16,7 +16,7 @@ export default async function Home() {
   const db = supabase.schema("portal");
 
   const { data } = await db.from("tenancies")
-    .select("id, units(label, properties(name, address, resident_info, urgent_contact))")
+    .select("id, units(label, properties(name, address))")
     .eq("resident_id", user.id).is("ended_at", null);
   const tenancies = (data ?? []) as unknown as Tenancy[];
 
@@ -46,12 +46,12 @@ export default async function Home() {
         return (
           <div key={t.id} className="space-y-6">
             <PageHeader title={p.name} description={`Unit ${t.units.label} · ${p.address}`} />
-            <Card title="Report a problem"><ReportForm tenancyId={t.id} /></Card>
+            <Card title="Start a chat"><ReportForm tenancyId={t.id} /></Card>
 
             <section className="space-y-2">
               <h2 className="text-base font-semibold">Your reports</h2>
               {!list.length ? (
-                <EmptyState title="No reports yet" body="Use the form above when something needs fixing." />
+                <EmptyState title="No reports yet" />
               ) : (
                 <ul className="space-y-2">
                   {list.map((i) => (
@@ -70,10 +70,6 @@ export default async function Home() {
               )}
             </section>
 
-            {p.urgent_contact && <Notice tone="red" title="Emergencies">{p.urgent_contact}</Notice>}
-            {p.resident_info && (
-              <Card title="About your building"><p className="whitespace-pre-wrap text-sm">{p.resident_info}</p></Card>
-            )}
           </div>
         );
       })}

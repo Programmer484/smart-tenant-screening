@@ -45,8 +45,13 @@ const [rita, ray, alex, sam, olive] = await Promise.all(
   ["resident1a", "resident2b", "manager1", "manager2", "owner2"].map((n) => login(`${n}@example.com`)));
 
 // Resident reports a leak with a photo.
-const { id } = await rita.json("/api/issues", { tenancyId: "00000000-0000-0000-0000-00000000e001", title: "Kitchen sink leak" });
+const opening = { tenancyId: "00000000-0000-0000-0000-00000000e001", clientId: crypto.randomUUID(), message: "I have a question about my kitchen sink." };
+const { id } = await rita.json("/api/issues", opening);
 assert.ok(id, "issue created");
+assert.equal((await rita.json("/api/issues", opening)).id, id, "retry opens the same chat");
+const opened = await waitFor(rita, id, d => d.issue.title !== opening.message && d.messages.some(m => m.author_kind === "assistant"));
+assert.equal(opened.messages.filter(m => m.author_kind === "resident").length, 1);
+assert.equal(opened.messages[0].body, opening.message);
 const path = `${id}/${crypto.randomUUID()}.png`;
 const up = await rita.sb.storage.from("portal-attachments").upload(path, png(), { contentType: "image/png" });
 assert.equal(up.error, null, "photo uploaded");
@@ -57,8 +62,8 @@ assert.equal(first.inserted, true, "message persisted");
 assert.equal((await rita.json(`/api/issues/${id}/messages`, msg)).inserted, false, "retry deduplicated");
 console.log("ok: report with photo persisted, retry deduplicated");
 
-const triaged = await waitFor(rita, id, (d) => d.messages.some((m) => m.author_kind === "assistant") || d.issue.responder !== "assistant");
-const reply = triaged.messages.find((m) => m.author_kind === "assistant");
+const triaged = await waitFor(rita, id, (d) => d.messages.filter((m) => m.author_kind === "assistant").length > 1 || d.issue.responder !== "assistant");
+const reply = triaged.messages.findLast((m) => m.author_kind === "assistant");
 console.log("assistant:", reply?.body.slice(0, 300).replace(/\n/g, " "));
 console.log("triage:", { urgency: triaged.issue.urgency, responder: triaged.issue.responder, action: triaged.issue.recommended_action });
 assert.ok(reply, "assistant replied");
@@ -98,9 +103,9 @@ console.log("ok: manager interrupted a pending AI reply");
 
 // Pages render for each side; refresh shows the same history.
 const home = await (await rita.call("/")).text();
-assert.ok(home.includes("Maple House") && home.includes("Kitchen sink leak"), "resident home shows property and report");
-assert.ok((await (await alex.call("/inbox")).text()).includes("Kitchen sink leak"), "inbox lists the issue");
-assert.ok(!(await (await ray.call("/")).text()).includes("Kitchen sink leak"), "other resident's home omits it");
+assert.ok(home.includes("Maple House") && home.includes(id), "resident home shows property and report");
+assert.ok((await (await alex.call("/inbox")).text()).includes(id), "inbox lists the issue");
+assert.ok(!(await (await ray.call("/")).text()).includes(id), "other resident's home omits it");
 const a = (await alex.json(`/api/issues/${id}`)).messages.map((m) => m.id).join();
 assert.equal(a, after.messages.map((m) => m.id).join(), "both sides see the same history");
 console.log("ok: pages render; both sides share one history");
