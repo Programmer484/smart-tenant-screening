@@ -6,7 +6,7 @@ export const MODELS = {
   "gpt-6.2-astra": { label: "GPT-6.2 Astra", blurb: "Bigger model, about 4× the price and slower.", input: 8, cachedInput: 0.4, output: 40 },
 } as const;
 export type ModelId = keyof typeof MODELS;
-export const DEFAULT_MODEL: ModelId = "gpt-6.2-astra";
+export const DEFAULT_MODEL: ModelId = "gpt-6.2-sol";
 export const isModel = (m: unknown): m is ModelId => typeof m === "string" && m in MODELS;
 
 export type Usage = { input_tokens: number; cached_input_tokens: number; output_tokens: number };
